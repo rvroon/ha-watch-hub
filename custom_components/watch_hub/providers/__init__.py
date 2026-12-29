@@ -9,12 +9,7 @@ from __future__ import annotations
 from collections.abc import Callable
 
 from homeassistant.config_entries import ConfigEntry
-from homeassistant.const import (
-    CONF_COUNTRY,
-    CONF_PASSWORD,
-    CONF_TOKEN,
-    CONF_USERNAME,
-)
+from homeassistant.const import CONF_COUNTRY, CONF_TOKEN
 from homeassistant.core import HomeAssistant
 
 from ..const import CONF_COOKIES, CONF_PROFILE_ID, CONF_SERVER_ID, CONF_SERVICE
@@ -48,8 +43,7 @@ def _netflix(hass: HomeAssistant, entry: ConfigEntry) -> Provider:
 def _skyshowtime(hass: HomeAssistant, entry: ConfigEntry) -> Provider:
     return SkyShowtimeProvider(
         skyshowtime.create_session(hass),
-        entry.data[CONF_USERNAME],
-        entry.data[CONF_PASSWORD],
+        entry.data[CONF_COOKIES],
         entry.data[CONF_COUNTRY],
         entry.data[CONF_PROFILE_ID],
         hass.async_add_executor_job,

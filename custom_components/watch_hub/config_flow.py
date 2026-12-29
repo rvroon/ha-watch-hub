@@ -8,12 +8,7 @@ from typing import Any
 
 import voluptuous as vol
 from homeassistant.config_entries import ConfigFlow, ConfigFlowResult
-from homeassistant.const import (
-    CONF_COUNTRY,
-    CONF_PASSWORD,
-    CONF_TOKEN,
-    CONF_USERNAME,
-)
+from homeassistant.const import CONF_COUNTRY, CONF_TOKEN
 from homeassistant.helpers.selector import (
     CountrySelector,
     SelectOptionDict,
@@ -44,6 +39,7 @@ from .providers.plex import PlexProvider
 from .providers.skyshowtime import Profile as SkyProfile
 from .providers.skyshowtime import SkyShowtimeProvider
 from .providers.skyshowtime import create_session as create_sky_session
+from .providers.skyshowtime import parse_cookies as parse_sky_cookies
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -85,7 +81,8 @@ class WatchHubConfigFlow(ConfigFlow, domain=DOMAIN):
         self._cookies: dict[str, str] = {}
         self._profiles: list[Profile] = []
         self._active_profile = ""
-        self._sky: dict[str, str] = {}
+        self._sky: dict[str, Any] = {}
+        self._sky_cookies: dict[str, str] = {}
         self._sky_profiles: list[SkyProfile] = []
         self._sky_default = ""
 
@@ -247,13 +244,15 @@ class WatchHubConfigFlow(ConfigFlow, domain=DOMAIN):
 
     # SkyShowtime
 
-    async def _async_read_skyshowtime(
-        self, username: str, password: str, country: str
-    ) -> str | None:
-        """Try the sign-in. Return the key of an error."""
+    async def _async_read_skyshowtime(self, text: str, country: str) -> str | None:
+        """Try the cookies. Return the key of an error."""
+        try:
+            cookies = parse_sky_cookies(text)
+        except ValueError:
+            return "skyshowtime_missing_cookies"
         session = create_sky_session(self.hass)
         provider = SkyShowtimeProvider(
-            session, username, password, country, None, self.hass.async_add_executor_job
+            session, cookies, country, None, self.hass.async_add_executor_job
         )
         try:
             self._sky_profiles, self._sky_default = await provider.async_get_profiles()
@@ -264,23 +263,23 @@ class WatchHubConfigFlow(ConfigFlow, domain=DOMAIN):
             return "skyshowtime_cannot_connect"
         finally:
             session.detach()
+        self._sky_cookies = cookies
         return None
 
     async def async_step_skyshowtime(
         self, user_input: dict[str, Any] | None = None
     ) -> ConfigFlowResult:
-        """Ask for the e-mail, password and country of a SkyShowtime account."""
+        """Ask for the cookies of a SkyShowtime session and the country."""
         errors: dict[str, str] = {}
         country = self.hass.config.country or "NL"
         if user_input is not None:
             country = user_input[CONF_COUNTRY]
             error = await self._async_read_skyshowtime(
-                user_input[CONF_USERNAME], user_input[CONF_PASSWORD], country
+                user_input[CONF_COOKIES], country
             )
             if not error:
                 self._sky = {
-                    CONF_USERNAME: user_input[CONF_USERNAME],
-                    CONF_PASSWORD: user_input[CONF_PASSWORD],
+                    CONF_COOKIES: self._sky_cookies,
                     CONF_COUNTRY: country,
                 }
                 return await self.async_step_skyshowtime_profile()
@@ -289,15 +288,9 @@ class WatchHubConfigFlow(ConfigFlow, domain=DOMAIN):
             step_id="skyshowtime",
             data_schema=vol.Schema(
                 {
-                    vol.Required(CONF_USERNAME): TextSelector(
+                    vol.Required(CONF_COOKIES): TextSelector(
                         TextSelectorConfig(
-                            type=TextSelectorType.EMAIL, autocomplete="username"
-                        )
-                    ),
-                    vol.Required(CONF_PASSWORD): TextSelector(
-                        TextSelectorConfig(
-                            type=TextSelectorType.PASSWORD,
-                            autocomplete="current-password",
+                            type=TextSelectorType.PASSWORD, autocomplete="off"
                         )
                     ),
                     vol.Required(CONF_COUNTRY, default=country): CountrySelector(),
@@ -338,14 +331,12 @@ class WatchHubConfigFlow(ConfigFlow, domain=DOMAIN):
     async def async_step_skyshowtime_reauth(
         self, user_input: dict[str, Any] | None = None
     ) -> ConfigFlowResult:
-        """Ask for the password again after SkyShowtime ended the session."""
+        """Ask for the cookies again after SkyShowtime ended the session."""
         entry = self._get_reauth_entry()
         errors: dict[str, str] = {}
         if user_input is not None:
             error = await self._async_read_skyshowtime(
-                entry.data[CONF_USERNAME],
-                user_input[CONF_PASSWORD],
-                entry.data[CONF_COUNTRY],
+                user_input[CONF_COOKIES], entry.data[CONF_COUNTRY]
             )
             if error:
                 errors["base"] = error
@@ -353,20 +344,11 @@ class WatchHubConfigFlow(ConfigFlow, domain=DOMAIN):
                 errors["base"] = "wrong_account"
             else:
                 return self.async_update_reload_and_abort(
-                    entry, data_updates={CONF_PASSWORD: user_input[CONF_PASSWORD]}
+                    entry, data_updates={CONF_COOKIES: self._sky_cookies}
                 )
         return self.async_show_form(
             step_id="skyshowtime_reauth",
-            data_schema=vol.Schema(
-                {
-                    vol.Required(CONF_PASSWORD): TextSelector(
-                        TextSelectorConfig(
-                            type=TextSelectorType.PASSWORD,
-                            autocomplete="current-password",
-                        )
-                    )
-                }
-            ),
+            data_schema=COOKIES_SCHEMA,
             errors=errors,
             description_placeholders={"name": entry.title},
         )

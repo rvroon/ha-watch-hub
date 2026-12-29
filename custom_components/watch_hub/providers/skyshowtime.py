@@ -1,17 +1,18 @@
 """Read Continue Watching and the watchlist from SkyShowtime.
 
-SkyShowtime has no public API. This does what its website does: sign in with the
-account's e-mail and password, ask for a user token, and read the two personal
-lists its app reads. The endpoints, the signing scheme and the built-in app key
-were learned from the Kodi add-on plugin.video.skyott, see THIRD_PARTY_NOTICES.md;
+SkyShowtime has no public API. This does what its website does: with the cookies
+of a browser session it asks for a user token and reads the two personal lists
+its app reads. The endpoints, the signing scheme and the built-in app key were
+learned from the Kodi add-on plugin.video.skyott, see THIRD_PARTY_NOTICES.md;
 none of its code is used here.
 
-The sign-in needs a key that is built into SkyShowtime's own apps. It is the
-same for everyone, not a secret of the user's, but SkyShowtime may change it, and
-then this reader stops working until the new key is found. See
+Signing in with e-mail and password isn't used, because SkyShowtime answers an
+automated sign-in with a captcha. The requests still need an HMAC signature that
+SkyShowtime's own apps carry; the key is the same for every install, not a secret
+of the user's, but SkyShowtime may change it, and then this stops working. See
 skyshowtime_signature.py.
 
-The password comes from the config entry. Never log it, the cookies or the token.
+The cookies come from the config entry. Never log them, or the token.
 """
 
 from __future__ import annotations
@@ -35,7 +36,6 @@ from .skyshowtime_signature import sky_signature
 _LOGGER = logging.getLogger(__name__)
 
 BASE_URL = "https://www.skyshowtime.com"
-LOGIN_URL = "https://rango.id.skyshowtime.com/signin/service/international"
 PERSONAS_URL = "https://web.clients.skyshowtime.com/bff/personas/v2"
 TOKENS_URL = "https://ovp.skyshowtime.com/auth/throttled/tokens"
 SECTIONS_URL = "https://web.clients.skyshowtime.com/bff/sections/v1/personalised"
@@ -45,6 +45,9 @@ USER_AGENT = (
     "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
     "(KHTML, like Gecko) Chrome/155.0.0.0 Safari/537.36"
 )
+
+# A cookie that only a signed-in session has, to catch an obviously wrong paste
+SESSION_COOKIES = ("skyUMV", "idsessionstate")
 
 # The watchlist is one rail of the "my stuff" page, marked with this id. Its
 # other rails (because you watched, continue watching...) are left alone.
@@ -87,6 +90,30 @@ def _dig(value: Any, *path: str) -> Any:
 
 def _number(value: Any) -> int:
     return int(value) if isinstance(value, int | float) and value > 0 else 0
+
+
+def parse_cookies(text: str) -> dict[str, str]:
+    """Read cookies from a Cookie header or a JSON export of a browser extension.
+
+    Raises ValueError when the session cookie is missing.
+    """
+    text = text.strip()
+    cookies: dict[str, str] = {}
+    if text.startswith("["):
+        try:
+            cookies = {str(c["name"]): str(c["value"]) for c in json.loads(text)}
+        except (KeyError, TypeError, ValueError) as err:
+            raise ValueError("Not a cookie export") from err
+    else:
+        if text.lower().startswith("cookie:"):
+            text = text[7:]
+        for part in text.replace("\n", ";").split(";"):
+            name, separator, value = part.strip().partition("=")
+            if separator:
+                cookies[name.strip()] = value.strip()
+    if not any(cookies.get(name) for name in SESSION_COOKIES):
+        raise ValueError("The SkyShowtime session cookie is missing")
+    return cookies
 
 
 def _image(images: Any, *types: str) -> str | None:
@@ -163,35 +190,32 @@ def rail_items(sections: Any, link_id: str | None) -> list[Any]:
 
 def create_session(hass: HomeAssistant) -> aiohttp.ClientSession:
     """Create a session that keeps SkyShowtime's cookies out of the shared one."""
-    # The cookies are handled by hand, so the jar only has to stay empty
+    # The cookies are sent by hand, so the jar only has to stay empty
     return async_create_clientsession(hass, cookie_jar=aiohttp.DummyCookieJar())
 
 
 class SkyShowtimeProvider(Provider):
-    """SkyShowtime, read with the sign-in of one account and profile."""
+    """SkyShowtime, read with the session of one account and profile."""
 
     key = "skyshowtime"
     name = "SkyShowtime"
-    # A private website with a sign-in: keep the number of visits low
+    # A private website: keep the number of visits low
     update_interval = timedelta(minutes=30)
 
     def __init__(
         self,
         session: aiohttp.ClientSession,
-        username: str,
-        password: str,
+        cookies: dict[str, str],
         country: str,
         profile_id: str | None,
         run_in_executor: Callable[..., Awaitable[Any]],
     ) -> None:
         """Initialize the provider. The country is the account's territory."""
         self._session = session
-        self._username = username
-        self._password = password
+        self._cookie = "; ".join(f"{name}={value}" for name, value in cookies.items())
         self._country = country.upper()
         self._profile_id = profile_id
         self._run = run_in_executor
-        self._cookie = ""
         self._token = ""
         self._rails_seen: dict[str, Counter[str]] = {}
 
@@ -200,12 +224,11 @@ class SkyShowtimeProvider(Provider):
         await self.async_get_profiles()
 
     async def async_get_profiles(self) -> tuple[list[Profile], str | None]:
-        """Sign in and return the profiles, with the one to use by default."""
-        await self._sign_in()
+        """Return the profiles, with the one to use by default."""
         profiles = await self._personas()
         if not profiles:
             raise ProviderError("SkyShowtime returned no profiles")
-        default = next((p for p in profiles if p.type_is_adult), profiles[0])
+        default = next((p for p in profiles if p.is_adult), profiles[0])
         return [Profile(p.id, p.name) for p in profiles], default.id
 
     async def async_fetch(self) -> WatchData:
@@ -213,8 +236,8 @@ class SkyShowtimeProvider(Provider):
         try:
             return await self._fetch()
         except ProviderAuthError:
-            # The session or token may just have expired; sign in once more
-            self._cookie = self._token = ""
+            # The token may just have expired; ask for a new one once
+            self._token = ""
             return await self._fetch()
 
     def diagnostics(self) -> dict[str, Any]:
@@ -225,7 +248,8 @@ class SkyShowtimeProvider(Provider):
         }
 
     async def _fetch(self) -> WatchData:
-        await self._authenticate()
+        if not self._token:
+            self._token = await self._user_token(self._profile_id or "")
         watchlist = rail_items(
             await self._section(WATCHLIST_SLUG, WATCHLIST_FILTERS), WATCHLIST_RAIL
         )
@@ -251,56 +275,10 @@ class SkyShowtimeProvider(Provider):
                 parsed.setdefault(watch_item.id, watch_item)
         return list(parsed.values())
 
-    # Authentication
-
-    async def _authenticate(self) -> None:
-        if not self._cookie:
-            await self._sign_in()
-        if self._token:
-            return
-        profiles = await self._personas()
-        ids = {profile.id for profile in profiles}
-        if self._profile_id and self._profile_id not in ids:
-            raise ProviderAuthError("The chosen SkyShowtime profile is gone")
-        persona = self._profile_id or next(iter(ids), "")
-        self._token = await self._user_token(persona)
-
-    async def _sign_in(self) -> None:
-        """Sign in with e-mail and password and keep the session cookies."""
-        ott = self._ott()
-        del ott["X-SkyOTT-Device"]
-        del ott["X-SkyOTT-Platform"]
-        body = urlencode(
-            {
-                "userIdentifier": self._username,
-                "password": self._password,
-                "rememberMe": "true",
-                "isWeb": "true",
-            }
-        )
-        try:
-            text, _, cookies = await self._request(
-                "POST",
-                LOGIN_URL,
-                headers={
-                    **ott,
-                    "Accept": "application/vnd.siren+json",
-                    "Content-Type": "application/x-www-form-urlencoded",
-                },
-                data=body,
-            )
-        except SkyShowtimeHttpError as err:
-            if err.status in (400, 401, 403):
-                raise ProviderAuthError("SkyShowtime rejected the sign-in") from None
-            raise
-        if _dig(self._json(text), "properties", "eventType") != "success":
-            raise ProviderAuthError("Wrong e-mail or password")
-        self._cookie = "; ".join(f"{name}={value}" for name, value in cookies.items())
-        if not self._cookie:
-            raise ProviderError("SkyShowtime started no session")
+    # Requests
 
     async def _personas(self) -> list[_Persona]:
-        text, _, _ = await self._request(
+        text = await self._request(
             "POST",
             PERSONAS_URL,
             headers={**self._ott(), "Content-Type": "application/json"},
@@ -337,7 +315,7 @@ class SkyShowtimeProvider(Provider):
             }
         )
         # The token request carries no x-skyott headers, so none are signed
-        text, _, _ = await self._request(
+        text = await self._request(
             "POST",
             TOKENS_URL,
             headers={
@@ -361,15 +339,13 @@ class SkyShowtimeProvider(Provider):
             ("slug", slug),
             *(("filter", name) for name in filters),
         ]
-        text, _, _ = await self._request(
+        text = await self._request(
             "GET",
             f"{SECTIONS_URL}?{urlencode(query)}",
             headers={**self._ott(), "X-SkyOTT-UserToken": self._token},
             signed=True,
         )
         return self._json(text)
-
-    # Requests
 
     def _ott(self) -> dict[str, str]:
         return {
@@ -398,9 +374,9 @@ class SkyShowtimeProvider(Provider):
         data: str | None = None,
         cookie: bool = False,
         signed: bool = False,
-    ) -> tuple[str, int, dict[str, str]]:
+    ) -> str:
         send = {"User-Agent": USER_AGENT, "Accept": "application/json", **headers}
-        if cookie and self._cookie:
+        if cookie:
             send["Cookie"] = self._cookie
         if signed:
             send["x-sky-signature"] = sky_signature(
@@ -410,13 +386,11 @@ class SkyShowtimeProvider(Provider):
             async with self._session.request(
                 method, url, headers=send, data=data, timeout=TIMEOUT
             ) as response:
-                if response.status == 401:
-                    raise ProviderAuthError("SkyShowtime doesn't accept the sign-in")
+                if response.status in (401, 403):
+                    raise ProviderAuthError("SkyShowtime doesn't accept the session")
                 if response.status >= 400:
                     raise SkyShowtimeHttpError(response.status)
-                text = await response.text(errors="replace")
-                cookies = {name: m.value for name, m in response.cookies.items()}
-                return text, response.status, cookies
+                return await response.text(errors="replace")
         except (aiohttp.ClientError, TimeoutError) as err:
             # "from None": the message can hold an address with a token
             raise ProviderError(
@@ -433,5 +407,5 @@ class _Persona:
     type: str
 
     @property
-    def type_is_adult(self) -> bool:
+    def is_adult(self) -> bool:
         return self.type.casefold() == "adult"
