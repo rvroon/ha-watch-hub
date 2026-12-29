@@ -63,7 +63,7 @@
       },
       "skyshowtime": {
         "title": "Connect SkyShowtime",
-        "description": "SkyShowtime has no official way to share your lists, so Watch Hub reads them with a session from your browser. It signs its requests with a key that is built into the SkyShowtime app, so this can stop working when SkyShowtime changes its app or website.\n\n1. Open a private browser window, sign in at skyshowtime.com and choose your profile.\n2. Press F12, open the **Network** tab and open **My Stuff**.\n3. Select a request to `web.clients.skyshowtime.com`. Under **Request headers**, copy the whole value of `cookie`.\n4. Paste it below, then close the private window without signing out.",
+        "description": "SkyShowtime has no official way to share your lists, so Watch Hub reads them with a session from your browser. It signs its requests with a key that is built into the SkyShowtime app, so this can stop working when SkyShowtime changes its app or website.\n\n1. Open a private browser window, sign in at skyshowtime.com and choose your profile.\n2. Press F12 to open the developer tools, then click the **Network** tab.\n3. On the website, open **My Stuff** (the list icon, top right). The Network tab fills with requests.\n4. Type `bff` in the Network filter box, then click any request in the list that appears.\n5. In the panel that opens, find the **Request Headers** and copy the whole value of `cookie` (it's long).\n6. Paste it below, then close the private window without signing out.",
         "data": {
           "cookies": "SkyShowtime cookies",
           "country": "Country"
