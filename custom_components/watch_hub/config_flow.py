@@ -8,7 +8,9 @@ from typing import Any
 
 import voluptuous as vol
 from homeassistant.config_entries import ConfigFlow, ConfigFlowResult
+from homeassistant.const import CONF_COUNTRY, CONF_TOKEN
 from homeassistant.helpers.selector import (
+    CountrySelector,
     SelectOptionDict,
     SelectSelector,
     SelectSelectorConfig,
@@ -24,6 +26,8 @@ from .const import (
     CONF_SERVICE,
     DOMAIN,
 )
+from .providers import apple_tv
+from .providers.apple_tv import AppleTvProvider
 from .providers.base import ProviderAuthError, ProviderError
 from .providers.netflix import (
     NetflixProvider,
@@ -36,6 +40,12 @@ from .providers.plex import PlexProvider
 _LOGGER = logging.getLogger(__name__)
 
 PLEX_DOMAIN = "plex"
+
+TOKEN_FIELD = {
+    vol.Required(CONF_TOKEN): TextSelector(
+        TextSelectorConfig(type=TextSelectorType.PASSWORD, autocomplete="off")
+    )
+}
 
 COOKIES_SCHEMA = vol.Schema(
     {
@@ -72,7 +82,88 @@ class WatchHubConfigFlow(ConfigFlow, domain=DOMAIN):
         self, user_input: dict[str, Any] | None = None
     ) -> ConfigFlowResult:
         """Choose a service."""
-        return self.async_show_menu(step_id="user", menu_options=["netflix", "plex"])
+        return self.async_show_menu(
+            step_id="user", menu_options=["apple_tv", "netflix", "plex"]
+        )
+
+    # Apple TV
+
+    async def _async_check_apple_tv(
+        self, text: str, country: str
+    ) -> tuple[str, str | None]:
+        """Try the token. Return it with the key of an error."""
+        try:
+            token = apple_tv.parse_token(text)
+        except ValueError:
+            return "", "apple_tv_missing_token"
+        session = apple_tv.create_session(self.hass)
+        try:
+            await AppleTvProvider(
+                session, token, country, self.hass.async_add_executor_job
+            ).async_check()
+        except ProviderAuthError:
+            return token, "apple_tv_invalid_auth"
+        except ProviderError as err:
+            _LOGGER.warning("Apple TV could not be added: %s", err)
+            return token, "apple_tv_cannot_connect"
+        finally:
+            session.detach()
+        return token, None
+
+    async def async_step_apple_tv(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Ask for the token of an Apple TV session."""
+        errors: dict[str, str] = {}
+        country = self.hass.config.country or "US"
+        if user_input is not None:
+            country = user_input[CONF_COUNTRY]
+            token, error = await self._async_check_apple_tv(
+                user_input[CONF_TOKEN], country
+            )
+            if not error:
+                self._async_abort_entries_match({CONF_TOKEN: token})
+                return self.async_create_entry(
+                    title=AppleTvProvider.name,
+                    data={
+                        CONF_SERVICE: AppleTvProvider.key,
+                        CONF_TOKEN: token,
+                        CONF_COUNTRY: country,
+                    },
+                )
+            errors["base"] = error
+        return self.async_show_form(
+            step_id="apple_tv",
+            data_schema=vol.Schema(
+                {
+                    **TOKEN_FIELD,
+                    vol.Required(CONF_COUNTRY, default=country): CountrySelector(),
+                }
+            ),
+            errors=errors,
+        )
+
+    async def async_step_apple_tv_reauth(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Ask for the token of a new session."""
+        entry = self._get_reauth_entry()
+        errors: dict[str, str] = {}
+        if user_input is not None:
+            token, error = await self._async_check_apple_tv(
+                user_input[CONF_TOKEN], entry.data[CONF_COUNTRY]
+            )
+            if not error:
+                return self.async_update_reload_and_abort(
+                    entry, data_updates={CONF_TOKEN: token}
+                )
+            errors["base"] = error
+        return self.async_show_form(
+            step_id="apple_tv_reauth",
+            data_schema=vol.Schema(TOKEN_FIELD),
+            errors=errors,
+            description_placeholders={"name": entry.title},
+        )
 
     # Netflix
 
@@ -145,7 +236,9 @@ class WatchHubConfigFlow(ConfigFlow, domain=DOMAIN):
     async def async_step_reauth(
         self, entry_data: Mapping[str, Any]
     ) -> ConfigFlowResult:
-        """Netflix has ended the session."""
+        """The service has ended the session."""
+        if entry_data[CONF_SERVICE] == AppleTvProvider.key:
+            return await self.async_step_apple_tv_reauth()
         return await self.async_step_reauth_confirm()
 
     async def async_step_reauth_confirm(
