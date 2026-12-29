@@ -1,0 +1,9 @@
+__pycache__/
+.pytest_cache/
+.venv/
+.storage/
+secrets.yaml
+.env
+*cookies*.txt
+*cookies*.json
+.DS_Store
