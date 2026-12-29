@@ -1,7 +1,6 @@
 """Test Apple TV against a simulated website. All credentials here are made up.
 
-Continue Watching follows the fields that Apple's own website reads. The form of
-the watchlist index is an assumption, so several forms are tested.
+The answers are built up like those of tv.apple.com for a signed-in account.
 """
 
 import json
@@ -39,6 +38,8 @@ EPISODE = title(
     "e1",
     "Episode",
     wide=True,
+    context="Continue",
+    showTitle="A Show",
     seasonNumber=2,
     episodeNumber=3,
     playable={
@@ -54,10 +55,18 @@ class FakeApple:
     def __init__(self):
         self.tokens = {TOKEN}
         self.requests = []
-        self.watchlists = {"data": {"watchlists": [{"id": "wl.1", "name": "Mine"}]}}
         self.lists = {
-            "shelves/continue-watching": [EPISODE, title("match", "SportingEvent")],
-            "watchlist/wl.1/shelf": [title("m1"), title("s1", "Show"), title("m2")],
+            "shelves/uts.col.UpNext": [
+                EPISODE,
+                title("match", "SportingEvent", context="Continue"),
+                title("m1", context="AddedToUpNext"),
+                title("e2", "Episode", context="NextEpisode"),
+            ],
+            "shelves/uts.col.Watchlist": [
+                title("m1"),
+                title("s1", "Show"),
+                title("m2"),
+            ],
         }
         self.redirect = False
 
@@ -99,12 +108,8 @@ class FakeApple:
         if self.redirect:
             raise web.HTTPFound("/elsewhere")
         valid = request.headers[atv.TOKEN_COOKIE] in self.tokens
-        if path == "watchlists":
-            return (
-                web.json_response(self.watchlists)
-                if valid
-                else web.Response(status=401)
-            )
+        if path == "user/settings":
+            return web.json_response({"data": {}}, status=200 if valid else 401)
         if path not in self.lists:
             return web.Response(status=404)
         shelf = {"id": path}
@@ -187,12 +192,23 @@ def test_movie():
         title("m", playables={"p.1": playable}, url="javascript:alert(1)"),
         with_progress=True,
     )
-    assert (item.progress, item.minutes_left, item.episode) == (0, 100, None)
+    # Nothing is known about the position
+    assert (item.progress, item.minutes_left, item.episode) == (None, None, None)
     assert item.url == "https://tv.apple.com/movie/m"
     assert (item.image, item.poster) == (None, "https://img.example/400x600CA.X.jpg")
     playable["playEvent"] = {"isDone": True, "mediaLengthInSeconds": 6000}
     item = atv.parse_item(title("m", playable=playable), with_progress=True)
     assert (item.progress, item.minutes_left) == (None, None)
+
+
+def test_images_of_an_episode():
+    images = EPISODE["images"] | {
+        "posterArt": {"url": IMAGE.replace("CA", "PA"), "width": 16, "height": 9},
+        "showPosterArt": {"url": IMAGE + "?color=1", "width": 2, "height": 3},
+    }
+    item = atv.parse_item(EPISODE | {"images": images}, with_progress=True)
+    assert item.image == "https://img.example/640x360CA.X.jpg"
+    assert item.poster == "https://img.example/400x600CA.X.jpg?color=1"
 
 
 @pytest.mark.parametrize(
@@ -233,10 +249,10 @@ async def test_lists(hass, apple_entry, apple):
     assert apple_entry.state is ConfigEntryState.LOADED
     assert apple.requests[0] == "/nl"
     data = apple_entry.runtime_data.data
-    assert [item.id for item in data.continue_watching] == ["e1"]
-    # The third one is on the second page
+    # Without the title that is only there because it is on the watchlist
+    assert [item.id for item in data.continue_watching] == ["e1", "e2"]
     assert [item.id for item in data.watchlist] == ["m1", "s1", "m2"]
-    assert hass.states.get("sensor.apple_tv_continue_watching").state == "1"
+    assert hass.states.get("sensor.apple_tv_continue_watching").state == "2"
     assert hass.states.get("sensor.apple_tv_watchlist").state == "3"
 
 
@@ -248,45 +264,19 @@ async def test_empty_lists(apple, apple_entry):
     assert apple_entry.runtime_data.data.watchlist == []
 
 
-@pytest.mark.parametrize(
-    "answer",
-    [
-        {"data": {"watchlists": {"wl.1": {"id": "wl.1"}}}},
-        {"data": {"defaultWatchlist": {"id": "wl.1"}}},
-    ],
-)
-async def test_other_forms_of_the_index(apple, apple_entry, answer):
-    apple.watchlists = answer
+async def test_unknown_answer(apple, apple_entry):
+    del apple.lists[atv.WATCHLIST]
     await apple_entry.runtime_data.async_refresh()
-    assert len(apple_entry.runtime_data.data.watchlist) == 3
+    assert not apple_entry.runtime_data.last_update_success
 
 
-async def test_watchlist_from_the_collection(apple, apple_entry):
-    apple.watchlists = {}
-    apple.lists[atv.WATCHLIST_COLLECTION] = [title("c1")]
-    await apple_entry.runtime_data.async_refresh()
-    assert [i.id for i in apple_entry.runtime_data.data.watchlist] == ["c1"]
-
-
-async def test_watchlist_inside_the_index(apple, apple_entry):
-    apple.watchlists = {"data": {"canvas": {"shelves": [{"items": [title("i1")]}]}}}
-    await apple_entry.runtime_data.async_refresh()
-    assert [i.id for i in apple_entry.runtime_data.data.watchlist] == ["i1"]
-
-
-async def test_unknown_watchlist_is_reported(hass, apple, apple_entry, caplog):
-    apple.watchlists = {"data": {"new": [{"name": "Private name"}], "umc.1": 1}}
-    await apple_entry.runtime_data.async_refresh()
-    await apple_entry.runtime_data.async_refresh()
-    data = apple_entry.runtime_data.data
-    assert (len(data.continue_watching), len(data.watchlist)) == (1, 0)
-    assert caplog.text.count("watchlist could not be read") == 1
+async def test_diagnostics(hass, apple_entry):
     details = await async_get_config_entry_diagnostics(hass, apple_entry)
-    assert details["details"]["watchlist_found"] is False
-    assert details["details"]["watchlists_structure"] == {
-        "data": {"new": [{"name": "str"}], "*": "int"}
+    assert details["details"] == {
+        "country": "nl",
+        "up_next": {"Continue": 2, "AddedToUpNext": 1, "NextEpisode": 1},
     }
-    assert "Private name" not in json.dumps(details)
+    assert "Title" not in json.dumps(details)
 
 
 async def test_redirect_is_not_followed(apple, apple_entry):
@@ -294,7 +284,7 @@ async def test_redirect_is_not_followed(apple, apple_entry):
     before = len(apple.requests)
     await apple_entry.runtime_data.async_refresh()
     assert not apple_entry.runtime_data.last_update_success
-    assert apple.requests[before:] == ["/nl", "watchlists"]
+    assert apple.requests[before:] == ["/nl", "user/settings"]
 
 
 async def test_token_stays_private(hass, apple, plex, caplog):
@@ -356,7 +346,7 @@ async def test_reauth(hass, apple, apple_entry):
     await apple_entry.runtime_data.async_refresh()
     await hass.async_block_till_done()
     # The last good lists stay, instead of the empty ones Apple would send
-    assert len(apple_entry.runtime_data.data.continue_watching) == 1
+    assert len(apple_entry.runtime_data.data.continue_watching) == 2
     (flow,) = hass.config_entries.flow.async_progress()
     assert flow["step_id"] == "apple_tv_reauth"
     configure = hass.config_entries.flow.async_configure

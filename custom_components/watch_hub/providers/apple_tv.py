@@ -10,9 +10,9 @@ That token comes from the config entry. Never log it.
 from __future__ import annotations
 
 import json
-import logging
 import re
-from collections.abc import Awaitable, Callable, Iterator
+from collections import Counter
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
 from datetime import timedelta
 from typing import Any
@@ -24,8 +24,6 @@ from homeassistant.helpers.aiohttp_client import async_create_clientsession
 
 from .base import Provider, ProviderAuthError, ProviderError, WatchData, WatchItem
 
-_LOGGER = logging.getLogger(__name__)
-
 BASE_URL = "https://tv.apple.com"
 API_URL = f"{BASE_URL}/api/uts/v3"
 TIMEOUT = aiohttp.ClientTimeout(total=30)
@@ -35,9 +33,12 @@ USER_AGENT = (
 )
 
 TOKEN_COOKIE = "media-user-token"
-WATCHLISTS = "watchlists"
-CONTINUE_WATCHING = "shelves/continue-watching"
-WATCHLIST_COLLECTION = "shelves/uts.col.Watchlist"
+SETTINGS = "user/settings"
+# There is a "shelves/continue-watching" too, but that one stays empty
+UP_NEXT = "shelves/uts.col.UpNext"
+WATCHLIST = "shelves/uts.col.Watchlist"
+# Up Next also holds the watchlist, marked with this context
+ON_WATCHLIST = "AddedToUpNext"
 
 MAX_PAGES = 20
 KINDS = {"Movie": "movie", "Show": "show", "Episode": "show"}
@@ -114,68 +115,6 @@ def parse_page(html: str) -> SiteConfig:
     raise ProviderError("The Apple TV page has no request settings")
 
 
-def _walk(value: Any) -> Iterator[dict[str, Any]]:
-    """Yield every object in an answer, the outer ones first."""
-    if isinstance(value, dict):
-        yield value
-        value = list(value.values())
-    if isinstance(value, list):
-        for child in value:
-            yield from _walk(child)
-
-
-def find_shelf(answer: Any) -> dict[str, Any] | None:
-    """Find the list of titles in an answer."""
-    shelf = _dig(answer, "data", "shelf")
-    if isinstance(shelf, dict):
-        return shelf  # Apple leaves out "items" when the list is empty
-    return next(
-        (
-            node
-            for node in _walk(answer)
-            if isinstance(items := node.get("items"), list)
-            and any(_dig(item, "type") in KINDS for item in items)
-        ),
-        None,
-    )
-
-
-def find_watchlist_ids(answer: Any) -> list[str]:
-    """Find the ids of the watchlists of the account.
-
-    How Apple nests them isn't documented, so this accepts any list or mapping
-    of objects with an id whose name has "watchlist" in it.
-    """
-    ids: dict[str, None] = {}
-    for node in _walk(answer):
-        for name, value in node.items():
-            if "watchlist" not in name.lower():
-                continue
-            if isinstance(value, dict) and "id" not in value:
-                value = list(value.values())
-            for entry in value if isinstance(value, list) else [value]:
-                if isinstance(watchlist_id := _dig(entry, "id"), str) and watchlist_id:
-                    ids[watchlist_id] = None
-    return list(ids)
-
-
-def describe(value: Any, depth: int = 0) -> Any:
-    """Describe the structure of an answer without any of its values."""
-    if isinstance(value, dict):
-        if depth >= 6:
-            return "object"
-        return {
-            # Some mappings have ids as names
-            name if re.fullmatch(r"[A-Za-z]{1,40}", name) else "*": describe(
-                child, depth + 1
-            )
-            for name, child in value.items()
-        }
-    if isinstance(value, list):
-        return [describe(value[0], depth + 1)] if value else []
-    return type(value).__name__
-
-
 def _number(value: Any) -> int:
     if isinstance(value, bool) or not isinstance(value, int | float):
         return 0
@@ -206,7 +145,12 @@ def _image_url(image: Any, width: int) -> str | None:
 def _images(item: dict[str, Any]) -> tuple[str | None, str | None]:
     """Return a landscape and a portrait image."""
     landscape = portrait = None
-    for name in ("shelfItemImage", "shelfImageBackground"):
+    for name in (
+        "shelfItemImage",
+        "posterArt",
+        "showPosterArt",
+        "shelfImageBackground",
+    ):
         image = _dig(item, "images", name)
         if _number(_dig(image, "width")) > _number(_dig(image, "height")):
             landscape = landscape or _image_url(image, 640)
@@ -252,7 +196,8 @@ def parse_item(item: Any, *, with_progress: bool) -> WatchItem | None:
             name = item.get("title") if kind == "Episode" else None
             episode = " ".join(str(part) for part in (code, name) if part) or None
         event = playable.get("playEvent")
-        total = _number(_dig(event, "mediaLengthInSeconds") or playable.get("duration"))
+        # Without an event, Apple doesn't know how far someone is
+        total = _number(_dig(event, "mediaLengthInSeconds"))
         if total and not _dig(event, "isDone"):
             position = min(_number(_dig(event, "playCursorInSeconds")), total)
             progress = round(100 * position / total)
@@ -303,8 +248,7 @@ class AppleTvProvider(Provider):
         self._token = token
         self._country = country.lower()
         self._run = run_in_executor
-        self._watchlist_warned = False
-        self._details: dict[str, Any] = {}
+        self._contexts: Counter[str] = Counter()
 
     async def async_check(self) -> None:
         """Raise an error when the lists can't be read with this token."""
@@ -312,99 +256,59 @@ class AppleTvProvider(Provider):
 
     async def async_fetch(self) -> WatchData:
         """Read Continue Watching and the watchlist."""
-        self._details = {}
-        config, watchlists = await self._sign_in()
-        watching = await self._shelf_items(
-            config, CONTINUE_WATCHING, with_progress=True
-        )
-        if watching is None:
-            raise ProviderError("Apple TV sent Continue Watching in an unknown form")
+        config = await self._sign_in()
+        up_next = await self._shelf(config, UP_NEXT)
+        self._contexts = Counter(str(_dig(item, "context")) for item in up_next)
         return WatchData(
-            continue_watching=watching,
-            watchlist=await self._watchlist(config, watchlists),
+            continue_watching=self._parse(
+                [item for item in up_next if _dig(item, "context") != ON_WATCHLIST],
+                with_progress=True,
+            ),
+            watchlist=self._parse(
+                await self._shelf(config, WATCHLIST), with_progress=False
+            ),
         )
 
     def diagnostics(self) -> dict[str, Any]:
-        """Return how the last answers were built up, without their content."""
-        return {"country": self._country, **self._details}
+        """Return why the titles are in Up Next, not which ones."""
+        return {"country": self._country, "up_next": dict(self._contexts)}
 
-    async def _sign_in(self) -> tuple[SiteConfig, Any]:
+    async def _sign_in(self) -> SiteConfig:
         """Load the page and prove that Apple accepts the token.
 
-        Continue Watching can't tell: without a valid token it is just empty.
-        The watchlists answer with a 401.
+        Up Next can't tell: without a valid token it is just empty. The
+        settings answer with a 401.
         """
         html = await self._request(f"{BASE_URL}/{self._country}", {}, {})
         config: SiteConfig = await self._run(parse_page, html)
-        return config, await self._api(config, WATCHLISTS)
-
-    async def _watchlist(self, config: SiteConfig, watchlists: Any) -> list[WatchItem]:
-        """Read the titles of every watchlist."""
-        ids = find_watchlist_ids(watchlists)
-        self._details["watchlists"] = len(ids)
-        paths = [f"watchlist/{quote(name, safe='')}/shelf" for name in ids]
-        items: dict[str, WatchItem] = {}
-        found = False
-        for path in paths:
-            if (titles := await self._try_shelf(config, path)) is not None:
-                found = True
-                items.update({item.id: item for item in titles})
-        if not found:
-            titles = await self._try_shelf(config, WATCHLIST_COLLECTION)
-            if titles is None and (shelf := find_shelf(watchlists)):
-                titles = self._parse(shelf, with_progress=False)
-            if titles is not None:
-                found = True
-                items = {item.id: item for item in titles}
-        if not found:
-            # Continue Watching still works, so don't fail as a whole
-            self._details["watchlists_structure"] = describe(watchlists)
-            if not self._watchlist_warned:
-                self._watchlist_warned = True
-                _LOGGER.warning(
-                    "The Apple TV watchlist could not be read, so it stays empty. "
-                    "The diagnostics of the Apple TV entry show what Apple sent"
-                )
-        self._details["watchlist_found"] = found
-        return list(items.values())
-
-    async def _try_shelf(self, config: SiteConfig, path: str) -> list[WatchItem] | None:
-        """Read a list, None when Apple doesn't have it in this place."""
-        try:
-            return await self._shelf_items(config, path, with_progress=False)
-        except AppleTvHttpError as err:
-            if err.status not in (400, 404):
-                raise
-            return None
+        await self._api(config, SETTINGS)
+        return config
 
     @staticmethod
-    def _parse(shelf: dict[str, Any], *, with_progress: bool) -> list[WatchItem]:
-        items = shelf.get("items")
-        parsed = (
-            parse_item(item, with_progress=with_progress)
-            for item in (items if isinstance(items, list) else [])
-        )
-        return [item for item in parsed if item]
-
-    async def _shelf_items(
-        self, config: SiteConfig, path: str, *, with_progress: bool
-    ) -> list[WatchItem] | None:
-        """Read a whole list, None when the answer doesn't hold one."""
+    def _parse(titles: list[Any], *, with_progress: bool) -> list[WatchItem]:
         items: dict[str, WatchItem] = {}
+        for title in titles:
+            if item := parse_item(title, with_progress=with_progress):
+                items.setdefault(item.id, item)
+        return list(items.values())
+
+    async def _shelf(self, config: SiteConfig, path: str) -> list[Any]:
+        """Read all pages of a list."""
+        titles: list[Any] = []
         seen: set[str] = set()
         params: dict[str, str] = {}
         for _ in range(MAX_PAGES):
-            shelf = find_shelf(await self._api(config, path, params))
-            if shelf is None:
-                return list(items.values()) if seen else None
-            for item in self._parse(shelf, with_progress=with_progress):
-                items.setdefault(item.id, item)
-            next_token = shelf.get("nextToken")
-            if not next_token or str(next_token) in seen:
+            shelf = _dig(await self._api(config, path, params), "data", "shelf")
+            if not isinstance(shelf, dict):
+                raise ProviderError("Apple TV sent a list in an unknown form")
+            # Apple leaves out "items" when the list is empty
+            titles += shelf.get("items") or []
+            next_token = str(shelf.get("nextToken") or "")
+            if not next_token or next_token in seen:
                 break
-            seen.add(str(next_token))
-            params = {"nextToken": str(next_token)}
-        return list(items.values())
+            seen.add(next_token)
+            params = {"nextToken": next_token}
+        return titles
 
     # Requests
 

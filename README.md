@@ -35,12 +35,8 @@ a password; it is stored in the same way as the Netflix cookies below. Choose
 the country of your Apple Account. When Apple ends the session, Home Assistant
 asks for a new token.
 
-Apple may leave out titles that can't be watched on its website, such as those
-from other apps.
-
-**The Apple TV support is new and hasn't been tried with a real account yet.** If the
-watchlist stays empty, download the diagnostics of the Apple TV entry. They
-show how Apple's answer is built up, without titles or your token.
+If a list is wrong, download the diagnostics of the Apple TV entry. They count the
+titles by Apple's reason to show them, without naming them.
 
 ## Netflix
 
