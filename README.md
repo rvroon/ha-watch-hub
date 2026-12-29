@@ -61,6 +61,34 @@ When Netflix ends the session, Home Assistant asks for new cookies.
 If a list is wrong or empty, download the diagnostics of the Netflix entry. They
 show which rows Watch Hub found on your home page.
 
+## SkyShowtime
+
+SkyShowtime has no public API. Watch Hub signs in the way the SkyShowtime app
+does, with your e-mail and password and a signing key that is built into that
+app, then reads Continue Watching and your watchlist every 30 minutes. That
+probably goes against SkyShowtime's terms of use.
+
+**This is fragile and the key may be withdrawn.** The signing key is the same for
+every install of the app, not a secret of yours, but it is reverse-engineered: it
+sits in [`providers/skyshowtime_signature.py`](custom_components/watch_hub/providers/skyshowtime_signature.py),
+so anyone reading this public repository can see it. SkyShowtime can change the
+key or the sign-in at any time, and then SkyShowtime stops working here until the
+new key is found. See [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
+
+The setup screen asks for the e-mail and password of your account and the country
+it belongs to, then lets you choose a profile. To add a second profile, add Watch
+Hub again.
+
+**Treat the password like what it is.** You enter it in Home Assistant, which
+stores it unencrypted in its own configuration (`.storage`) and in its backups.
+It is never part of this repository, and Watch Hub keeps it, the session cookies
+and the token out of logs, sensors, diagnostics and the card. When the session
+expires, Home Assistant asks for the password again.
+
+A note on the watchlist: SkyShowtime doesn't mark which titles you've finished,
+so a series you fully watched stays on the list until you remove it in the
+SkyShowtime app. Watch Hub can't filter those out.
+
 ## Card
 
 ```yaml

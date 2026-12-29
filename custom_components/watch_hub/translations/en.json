@@ -6,6 +6,7 @@
         "menu_options": {
           "apple_tv": "Apple TV",
           "netflix": "Netflix",
+          "skyshowtime": "SkyShowtime",
           "plex": "Plex"
         }
       },
@@ -60,6 +61,39 @@
           "cookies": "Works like a password. Home Assistant keeps it in its own storage, which is part of your backups."
         }
       },
+      "skyshowtime": {
+        "title": "Connect SkyShowtime",
+        "description": "SkyShowtime has no official way to share your lists, so Watch Hub signs in the way its app does, with a key that is built into that app. This can stop working when SkyShowtime changes its app or website.\n\nEnter the e-mail and password of your SkyShowtime account.",
+        "data": {
+          "username": "E-mail",
+          "password": "Password",
+          "country": "Country"
+        },
+        "data_description": {
+          "username": "The e-mail you sign in to SkyShowtime with.",
+          "password": "Home Assistant keeps it in its own storage, which is part of your backups.",
+          "country": "The country of your SkyShowtime account."
+        }
+      },
+      "skyshowtime_profile": {
+        "title": "Choose a profile",
+        "data": {
+          "profile_id": "Profile"
+        },
+        "data_description": {
+          "profile_id": "Whose lists to show."
+        }
+      },
+      "skyshowtime_reauth": {
+        "title": "Reconnect SkyShowtime",
+        "description": "SkyShowtime ended the session of {name}. Enter your password to sign in again.",
+        "data": {
+          "password": "Password"
+        },
+        "data_description": {
+          "password": "Home Assistant keeps it in its own storage, which is part of your backups."
+        }
+      },
       "plex": {
         "title": "Add Plex",
         "description": "Watch Hub reads Continue Watching and your watchlist through the Plex integration you already have.",
@@ -83,7 +117,9 @@
       "missing_cookies": "NetflixId or SecureNetflixId is missing. Copy the whole cookie value from the browse request.",
       "invalid_auth": "Netflix doesn't accept these cookies. Sign in again in a private window and copy new ones.",
       "cannot_connect": "Couldn't read Netflix. The Home Assistant log has the reason.",
-      "wrong_account": "These cookies are from an account without this profile."
+      "wrong_account": "These cookies are from an account without this profile.",
+      "skyshowtime_invalid_auth": "SkyShowtime doesn't accept this e-mail and password.",
+      "skyshowtime_cannot_connect": "Couldn't read SkyShowtime. The Home Assistant log has the reason."
     }
   },
   "entity": {

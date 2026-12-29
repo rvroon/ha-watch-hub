@@ -8,7 +8,12 @@ from typing import Any
 
 import voluptuous as vol
 from homeassistant.config_entries import ConfigFlow, ConfigFlowResult
-from homeassistant.const import CONF_COUNTRY, CONF_TOKEN
+from homeassistant.const import (
+    CONF_COUNTRY,
+    CONF_PASSWORD,
+    CONF_TOKEN,
+    CONF_USERNAME,
+)
 from homeassistant.helpers.selector import (
     CountrySelector,
     SelectOptionDict,
@@ -36,6 +41,9 @@ from .providers.netflix import (
     parse_cookies,
 )
 from .providers.plex import PlexProvider
+from .providers.skyshowtime import Profile as SkyProfile
+from .providers.skyshowtime import SkyShowtimeProvider
+from .providers.skyshowtime import create_session as create_sky_session
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -77,13 +85,17 @@ class WatchHubConfigFlow(ConfigFlow, domain=DOMAIN):
         self._cookies: dict[str, str] = {}
         self._profiles: list[Profile] = []
         self._active_profile = ""
+        self._sky: dict[str, str] = {}
+        self._sky_profiles: list[SkyProfile] = []
+        self._sky_default = ""
 
     async def async_step_user(
         self, user_input: dict[str, Any] | None = None
     ) -> ConfigFlowResult:
         """Choose a service."""
         return self.async_show_menu(
-            step_id="user", menu_options=["apple_tv", "netflix", "plex"]
+            step_id="user",
+            menu_options=["apple_tv", "netflix", "skyshowtime", "plex"],
         )
 
     # Apple TV
@@ -233,12 +245,140 @@ class WatchHubConfigFlow(ConfigFlow, domain=DOMAIN):
             ),
         )
 
+    # SkyShowtime
+
+    async def _async_read_skyshowtime(
+        self, username: str, password: str, country: str
+    ) -> str | None:
+        """Try the sign-in. Return the key of an error."""
+        session = create_sky_session(self.hass)
+        provider = SkyShowtimeProvider(
+            session, username, password, country, None, self.hass.async_add_executor_job
+        )
+        try:
+            self._sky_profiles, self._sky_default = await provider.async_get_profiles()
+        except ProviderAuthError:
+            return "skyshowtime_invalid_auth"
+        except ProviderError as err:
+            _LOGGER.warning("SkyShowtime could not be added: %s", err)
+            return "skyshowtime_cannot_connect"
+        finally:
+            session.detach()
+        return None
+
+    async def async_step_skyshowtime(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Ask for the e-mail, password and country of a SkyShowtime account."""
+        errors: dict[str, str] = {}
+        country = self.hass.config.country or "NL"
+        if user_input is not None:
+            country = user_input[CONF_COUNTRY]
+            error = await self._async_read_skyshowtime(
+                user_input[CONF_USERNAME], user_input[CONF_PASSWORD], country
+            )
+            if not error:
+                self._sky = {
+                    CONF_USERNAME: user_input[CONF_USERNAME],
+                    CONF_PASSWORD: user_input[CONF_PASSWORD],
+                    CONF_COUNTRY: country,
+                }
+                return await self.async_step_skyshowtime_profile()
+            errors["base"] = error
+        return self.async_show_form(
+            step_id="skyshowtime",
+            data_schema=vol.Schema(
+                {
+                    vol.Required(CONF_USERNAME): TextSelector(
+                        TextSelectorConfig(
+                            type=TextSelectorType.EMAIL, autocomplete="username"
+                        )
+                    ),
+                    vol.Required(CONF_PASSWORD): TextSelector(
+                        TextSelectorConfig(
+                            type=TextSelectorType.PASSWORD,
+                            autocomplete="current-password",
+                        )
+                    ),
+                    vol.Required(CONF_COUNTRY, default=country): CountrySelector(),
+                }
+            ),
+            errors=errors,
+        )
+
+    async def async_step_skyshowtime_profile(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Choose whose lists to read."""
+        names = {profile.id: profile.name for profile in self._sky_profiles}
+        if user_input is not None:
+            profile_id = user_input[CONF_PROFILE_ID]
+            await self.async_set_unique_id(f"{SkyShowtimeProvider.key}_{profile_id}")
+            self._abort_if_unique_id_configured()
+            return self.async_create_entry(
+                title=f"{SkyShowtimeProvider.name} ({names[profile_id]})",
+                data={
+                    CONF_SERVICE: SkyShowtimeProvider.key,
+                    **self._sky,
+                    CONF_PROFILE_ID: profile_id,
+                },
+            )
+        default = self._sky_default if self._sky_default in names else None
+        return self.async_show_form(
+            step_id="skyshowtime_profile",
+            data_schema=vol.Schema(
+                {
+                    vol.Required(
+                        CONF_PROFILE_ID, default=default or next(iter(names))
+                    ): _select(names)
+                }
+            ),
+        )
+
+    async def async_step_skyshowtime_reauth(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Ask for the password again after SkyShowtime ended the session."""
+        entry = self._get_reauth_entry()
+        errors: dict[str, str] = {}
+        if user_input is not None:
+            error = await self._async_read_skyshowtime(
+                entry.data[CONF_USERNAME],
+                user_input[CONF_PASSWORD],
+                entry.data[CONF_COUNTRY],
+            )
+            if error:
+                errors["base"] = error
+            elif entry.data[CONF_PROFILE_ID] not in {p.id for p in self._sky_profiles}:
+                errors["base"] = "wrong_account"
+            else:
+                return self.async_update_reload_and_abort(
+                    entry, data_updates={CONF_PASSWORD: user_input[CONF_PASSWORD]}
+                )
+        return self.async_show_form(
+            step_id="skyshowtime_reauth",
+            data_schema=vol.Schema(
+                {
+                    vol.Required(CONF_PASSWORD): TextSelector(
+                        TextSelectorConfig(
+                            type=TextSelectorType.PASSWORD,
+                            autocomplete="current-password",
+                        )
+                    )
+                }
+            ),
+            errors=errors,
+            description_placeholders={"name": entry.title},
+        )
+
     async def async_step_reauth(
         self, entry_data: Mapping[str, Any]
     ) -> ConfigFlowResult:
         """The service has ended the session."""
         if entry_data[CONF_SERVICE] == AppleTvProvider.key:
             return await self.async_step_apple_tv_reauth()
+        if entry_data[CONF_SERVICE] == SkyShowtimeProvider.key:
+            return await self.async_step_skyshowtime_reauth()
         return await self.async_step_reauth_confirm()
 
     async def async_step_reauth_confirm(
