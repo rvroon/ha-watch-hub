@@ -1,0 +1,8 @@
+{
+  "entity": {
+    "sensor": {
+      "continue_watching": { "default": "mdi:play-circle-outline" },
+      "watchlist": { "default": "mdi:bookmark-multiple-outline" }
+    }
+  }
+}

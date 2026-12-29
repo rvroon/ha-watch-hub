@@ -1,0 +1,289 @@
+/* Watch Hub card: every service's Continue watching and Watchlist in one place. */
+
+const SECTIONS = [
+  { key: "continue_watching", label: "Continue watching", empty: "Nothing in progress." },
+  { key: "watchlist", label: "Watchlist", empty: "Nothing saved to watch." },
+];
+
+const SIGNED_FOR_SECONDS = 24 * 60 * 60;
+
+const STYLE = `
+  :host { display: block; }
+  ha-card { padding: 16px; overflow: hidden; }
+  header { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; }
+  h2 { margin: 0; flex: 1 1 auto; font-size: var(--ha-font-size-2xl, 24px); font-weight: 400;
+       color: var(--ha-card-header-color, var(--primary-text-color)); }
+  .filters { display: flex; flex-wrap: wrap; gap: 8px; }
+  button { font: inherit; font-size: 14px; min-height: 36px; padding: 0 14px; border-radius: 18px;
+           border: 1px solid var(--divider-color); background: none;
+           color: var(--primary-text-color); cursor: pointer; }
+  button[aria-pressed="true"] { background: var(--primary-color); border-color: var(--primary-color);
+           color: var(--text-primary-color, #fff); }
+  h3 { margin: 20px 0 10px; font-size: 16px; font-weight: 500; color: var(--primary-text-color); }
+  h3 span { color: var(--secondary-text-color); font-weight: 400; margin-inline-start: 4px; }
+  p { margin: 0; color: var(--secondary-text-color); }
+  .notice { margin-top: 12px; }
+  .row { display: flex; gap: 12px; overflow-x: auto; padding: 4px; margin: -4px;
+         scroll-snap-type: x proximity; scroll-padding: 4px; scrollbar-width: thin; }
+  .row a { flex: 0 0 216px; scroll-snap-align: start; }
+  .grid { display: grid; gap: 14px 12px; grid-template-columns: repeat(auto-fill, minmax(112px, 1fr)); }
+  a { display: block; min-width: 0; color: inherit; text-decoration: none; border-radius: 8px; }
+  a:focus-visible, button:focus-visible { outline: 2px solid var(--primary-color); outline-offset: 2px; }
+  .art { position: relative; overflow: hidden; border-radius: 8px;
+         background: var(--secondary-background-color); }
+  .row .art { aspect-ratio: 16 / 9; }
+  .grid .art { aspect-ratio: 2 / 3; }
+  .art img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+  .fallback { position: absolute; inset: 0; display: grid; place-items: center; padding: 10px;
+              text-align: center; font-size: 14px; color: var(--secondary-text-color); }
+  .bar { position: absolute; inset: auto 0 0; height: 4px; background: rgba(0, 0, 0, 0.55); }
+  .bar i { display: block; height: 100%; background: var(--primary-color); }
+  .title { color: var(--primary-text-color); margin-top: 6px; font-size: 14px; line-height: 1.3; }
+  .title, .detail { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .detail { font-size: 12px; line-height: 1.4; color: var(--secondary-text-color); }
+`;
+
+const el = (tag, props = {}, ...children) => {
+  const node = Object.assign(document.createElement(tag), props);
+  node.append(...children.filter(Boolean));
+  return node;
+};
+
+const timeLeft = (minutes) => {
+  if (minutes == null) return null;
+  const hours = Math.floor(minutes / 60);
+  return `${hours ? `${hours} h ` : ""}${minutes % 60} min left`;
+};
+
+class WatchHubCard extends HTMLElement {
+  static getStubConfig() {
+    return {};
+  }
+
+  static getConfigForm() {
+    return {
+      schema: [
+        { name: "title", selector: { text: {} } },
+        {
+          name: "show",
+          selector: {
+            select: {
+              mode: "dropdown",
+              options: [
+                { value: "both", label: "Both lists" },
+                ...SECTIONS.map(({ key, label }) => ({ value: key, label })),
+              ],
+            },
+          },
+        },
+        { name: "max_items", selector: { number: { min: 1, max: 500, mode: "box" } } },
+      ],
+      computeLabel: ({ name }) =>
+        ({ title: "Title", show: "Show", max_items: "Titles per list" })[name],
+    };
+  }
+
+  constructor() {
+    super();
+    this.attachShadow({ mode: "open" });
+    this._services = null;
+    this._filter = null;
+    this._signed = new Map();
+  }
+
+  setConfig(config) {
+    const shows = ["both", ...SECTIONS.map(({ key }) => key)];
+    if (config.show && !shows.includes(config.show)) {
+      throw new Error(`"show" must be one of: ${shows.join(", ")}`);
+    }
+    this._config = { title: "Watch Hub", show: "both", ...config };
+    this._render();
+  }
+
+  set hass(hass) {
+    this._hass = hass;
+    this._subscribe();
+  }
+
+  connectedCallback() {
+    this._subscribe();
+  }
+
+  disconnectedCallback() {
+    this._subscription?.then((unsubscribe) => unsubscribe?.());
+    this._subscription = null;
+  }
+
+  getCardSize() {
+    return 8;
+  }
+
+  getGridOptions() {
+    return { columns: 12, min_columns: 6 };
+  }
+
+  _subscribe() {
+    if (this._subscription || !this._hass || !this.isConnected) return;
+    this._subscription = this._hass.connection
+      .subscribeMessage(
+        ({ services }) => {
+          this._services = services;
+          this._error = false;
+          this._render();
+        },
+        { type: "watch_hub/subscribe" },
+      )
+      .catch(() => {
+        this._error = true;
+        this._render();
+      });
+  }
+
+  /* Home Assistant's own images need a signed address; others are public. */
+  async _setImage(img, source) {
+    if (!source.startsWith("/api/")) {
+      img.src = source;
+      return;
+    }
+    const known = this._signed.get(source);
+    if (!known || known.until < Date.now()) {
+      this._signed.set(source, {
+        until: Date.now() + (SIGNED_FOR_SECONDS / 2) * 1000,
+        path: this._hass.callWS({
+          type: "auth/sign_path",
+          path: source,
+          expires: SIGNED_FOR_SECONDS,
+        }),
+      });
+    }
+    try {
+      img.src = this._hass.hassUrl((await this._signed.get(source).path).path);
+    } catch {
+      this._signed.delete(source);
+      img.remove();
+    }
+  }
+
+  _tile(item, section, showService) {
+    const landscape = section === "continue_watching";
+    const art = el("div", { className: "art" });
+    art.append(el("div", { className: "fallback", textContent: item.title, ariaHidden: "true" }));
+    const source = landscape ? item.image || item.poster : item.poster || item.image;
+    if (source) {
+      const img = el("img", { alt: "", loading: "lazy", referrerPolicy: "no-referrer" });
+      img.addEventListener("error", () => img.remove());
+      art.append(img);
+      this._setImage(img, source);
+    }
+    if (landscape && item.progress != null) {
+      const fill = el("i");
+      fill.style.width = `${item.progress}%`;
+      art.append(el("div", { className: "bar" }, fill));
+    }
+    const details = [
+      [showService && item.service, landscape && timeLeft(item.minutes_left)],
+      [landscape && item.episode],
+    ]
+      .map((parts) => parts.filter(Boolean).join(" · "))
+      .filter(Boolean);
+    return el(
+      "a",
+      { href: item.url, target: "_blank", rel: "noopener noreferrer", title: item.title },
+      art,
+      el("div", { className: "title", textContent: item.title }),
+      ...details.map((textContent) => el("div", { className: "detail", textContent })),
+    );
+  }
+
+  _section({ key, label, empty }, services, showService) {
+    // Take turns, so one service with a long list doesn't push out the others
+    const lists = services.map((service) =>
+      service[key].map((item) => ({ ...item, service: service.name })),
+    );
+    const items = [];
+    for (let i = 0; i < Math.max(0, ...lists.map((list) => list.length)); i += 1) {
+      items.push(...lists.filter((list) => i < list.length).map((list) => list[i]));
+    }
+    const shown = items.slice(0, this._config.max_items || undefined);
+    const heading = el("h3", { textContent: label });
+    heading.append(el("span", { textContent: String(items.length) }));
+    return el(
+      "section",
+      {},
+      heading,
+      shown.length
+        ? el(
+            "div",
+            { className: key === "continue_watching" ? "row" : "grid" },
+            ...shown.map((item) => this._tile(item, key, showService)),
+          )
+        : el("p", { textContent: empty }),
+    );
+  }
+
+  _render() {
+    if (!this._config) return;
+    const scroll = this.shadowRoot.querySelector(".row")?.scrollLeft;
+    const services = this._services || [];
+    if (!services.some(({ entry_id: id }) => id === this._filter)) this._filter = null;
+    const active = services.filter(({ entry_id: id }) => !this._filter || id === this._filter);
+
+    const header = el("header");
+    if (this._config.title) header.append(el("h2", { textContent: this._config.title }));
+    if (services.length > 1) {
+      const button = (id, textContent) => {
+        const node = el("button", { type: "button", textContent });
+        node.setAttribute("aria-pressed", String(this._filter === id));
+        node.addEventListener("click", () => {
+          this._filter = id;
+          this._render();
+          [...this.shadowRoot.querySelectorAll("button")]
+            .find((other) => other.getAttribute("aria-pressed") === "true")
+            ?.focus();
+        });
+        return node;
+      };
+      header.append(
+        el(
+          "div",
+          { className: "filters" },
+          button(null, "All"),
+          ...services.map((service) => button(service.entry_id, service.name)),
+        ),
+      );
+    }
+
+    const card = el("ha-card", {}, header);
+    const notice = (textContent) => card.append(el("p", { className: "notice", textContent }));
+    if (this._error) {
+      notice("Watch Hub isn't running. Check it under Settings > Devices & services.");
+    } else if (!this._services) {
+      notice("Loading…");
+    } else if (!services.length) {
+      notice("No services yet. Add one under Settings > Devices & services > Watch Hub.");
+    } else {
+      const stale = active.filter(({ available }) => !available).map(({ name }) => name);
+      if (stale.length) {
+        notice(`Couldn't update ${stale.join(", ")}. Showing the last known lists.`);
+      }
+      for (const section of SECTIONS) {
+        if (["both", section.key].includes(this._config.show)) {
+          card.append(this._section(section, active, services.length > 1));
+        }
+      }
+    }
+    this.shadowRoot.replaceChildren(el("style", { textContent: STYLE }), card);
+    const row = this.shadowRoot.querySelector(".row");
+    if (row && scroll) row.scrollLeft = scroll;
+  }
+}
+
+if (!customElements.get("watch-hub-card")) {
+  customElements.define("watch-hub-card", WatchHubCard);
+  window.customCards = window.customCards || [];
+  window.customCards.push({
+    type: "watch-hub-card",
+    name: "Watch Hub",
+    description: "Continue watching and Watchlist of all your streaming services.",
+  });
+}
