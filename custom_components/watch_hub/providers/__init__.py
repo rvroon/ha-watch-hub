@@ -9,12 +9,24 @@ from __future__ import annotations
 from collections.abc import Callable
 
 from homeassistant.config_entries import ConfigEntry
+from homeassistant.const import CONF_COUNTRY, CONF_TOKEN
 from homeassistant.core import HomeAssistant
 
 from ..const import CONF_COOKIES, CONF_PROFILE_ID, CONF_SERVER_ID, CONF_SERVICE
+from . import apple_tv
+from .apple_tv import AppleTvProvider
 from .base import Provider
 from .netflix import NetflixProvider, create_session
 from .plex import PlexProvider
+
+
+def _apple_tv(hass: HomeAssistant, entry: ConfigEntry) -> Provider:
+    return AppleTvProvider(
+        apple_tv.create_session(hass),
+        entry.data[CONF_TOKEN],
+        entry.data[CONF_COUNTRY],
+        hass.async_add_executor_job,
+    )
 
 
 def _netflix(hass: HomeAssistant, entry: ConfigEntry) -> Provider:
@@ -28,6 +40,7 @@ def _netflix(hass: HomeAssistant, entry: ConfigEntry) -> Provider:
 
 
 PROVIDERS: dict[str, Callable[[HomeAssistant, ConfigEntry], Provider]] = {
+    AppleTvProvider.key: _apple_tv,
     NetflixProvider.key: _netflix,
     PlexProvider.key: lambda hass, entry: PlexProvider(
         hass, entry.data[CONF_SERVER_ID]

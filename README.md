@@ -5,6 +5,7 @@ watch, with the service each title is on.
 
 | Service | Continue watching | Watchlist | How it signs in |
 | --- | --- | --- | --- |
+| Apple TV | Yes | Yes | With a cookie of a browser session |
 | Netflix | Yes | Yes (My List) | With the cookies of a browser session |
 | Plex | Yes | Yes | Through Home Assistant's Plex integration |
 
@@ -21,6 +22,25 @@ Needs Home Assistant 2026.10 or newer.
    **Watch Hub**.
 4. Edit a dashboard, add a card and choose **Watch Hub**. Reload the page first if
    the card isn't in the list.
+
+## Apple TV
+
+This is the Apple TV app and streaming service, not the Apple TV box. Apple has
+no public API for your lists. Watch Hub reads them from tv.apple.com every
+30 minutes with a session from your browser. That may go against Apple's terms
+of use, and it can stop working whenever Apple changes its website.
+
+The setup screen explains how to copy the `media-user-token` cookie. Treat it like
+a password; it is stored in the same way as the Netflix cookies below. Choose
+the country of your Apple Account. When Apple ends the session, Home Assistant
+asks for a new token.
+
+Apple may leave out titles that can't be watched on its website, such as those
+from other apps.
+
+**The Apple TV support is new and hasn't been tried with a real account yet.** If the
+watchlist stays empty, download the diagnostics of the Apple TV entry. They
+show how Apple's answer is built up, without titles or your token.
 
 ## Netflix
 
@@ -61,7 +81,7 @@ the top filter the lists.
 
 Each service has a **Continue watching** and a **Watchlist** sensor. The state is
 the number of titles, and the `titles` attribute holds the first 10. The lists
-refresh every 15 minutes, or 30 for Netflix; use the `homeassistant.update_entity` action on one of
+refresh every 15 minutes, or 30 for Apple TV and Netflix; use the `homeassistant.update_entity` action on one of
 the sensors to refresh sooner.
 
 Everyone who can sign in to your Home Assistant can see the lists.
