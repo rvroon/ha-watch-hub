@@ -11,7 +11,7 @@
       },
       "apple_tv": {
         "title": "Connect Apple TV",
-        "description": "Apple has no official way to share your lists, so Watch Hub reads them with a session from your browser. This can stop working when Apple changes its website.\n\n1. Open a private browser window and sign in at tv.apple.com.\n2. Press F12 and open **Application** (Chrome, Edge) or **Storage** (Firefox, Safari).\n3. Under **Cookies**, select `https://tv.apple.com` and copy the value of `media-user-token`.\n4. Paste it below, then close the private window without signing out.",
+        "description": "Apple has no official way to share your lists, so Watch Hub reads them with a session from your browser. This can stop working when Apple changes its website.\n\n1. Open a private browser window and sign in at tv.apple.com.\n2. Press F12 and open **Application** (Chrome, Edge) or **Storage** (Firefox, Safari).\n3. Under **Cookies**, select `tv.apple.com` and copy the value of `media-user-token`.\n4. Paste it below, then close the private window without signing out.",
         "data": {
           "token": "media-user-token",
           "country": "Country"
@@ -23,7 +23,7 @@
       },
       "apple_tv_reauth": {
         "title": "Reconnect Apple TV",
-        "description": "Apple ended the session of {name}.\n\n1. Open a private browser window and sign in at tv.apple.com.\n2. Press F12 and open **Application** (Chrome, Edge) or **Storage** (Firefox, Safari).\n3. Under **Cookies**, select `https://tv.apple.com` and copy the value of `media-user-token`.\n4. Paste it below, then close the private window without signing out.",
+        "description": "Apple ended the session of {name}.\n\n1. Open a private browser window and sign in at tv.apple.com.\n2. Press F12 and open **Application** (Chrome, Edge) or **Storage** (Firefox, Safari).\n3. Under **Cookies**, select `tv.apple.com` and copy the value of `media-user-token`.\n4. Paste it below, then close the private window without signing out.",
         "data": {
           "token": "media-user-token"
         },
