@@ -9,7 +9,8 @@ from typing import Any
 
 import voluptuous as vol
 from homeassistant.config_entries import ConfigFlow, ConfigFlowResult
-from homeassistant.const import CONF_COUNTRY, CONF_TOKEN
+from homeassistant.const import CONF_API_KEY, CONF_COUNTRY, CONF_TOKEN
+from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.helpers.selector import (
     CountrySelector,
     SelectOptionDict,
@@ -28,6 +29,9 @@ from .const import (
     CONF_SERVICE,
     DOMAIN,
 )
+from .imdb import NAME as IMDB_NAME
+from .imdb import SERVICE as IMDB_SERVICE
+from .imdb import InvalidKeyError, LookupFailed, Tmdb
 from .providers import apple_tv, prime_video
 from .providers import max as max_provider
 from .providers.apple_tv import AppleTvProvider
@@ -51,6 +55,7 @@ from .providers.skyshowtime import parse_cookies as parse_sky_cookies
 _LOGGER = logging.getLogger(__name__)
 
 PLEX_DOMAIN = "plex"
+TMDB_KEY_URL = "https://www.themoviedb.org/settings/api"
 
 TOKEN_FIELD = {
     vol.Required(CONF_TOKEN): TextSelector(
@@ -61,6 +66,15 @@ TOKEN_FIELD = {
 COOKIES_SCHEMA = vol.Schema(
     {
         vol.Required(CONF_COOKIES): TextSelector(
+            TextSelectorConfig(type=TextSelectorType.PASSWORD, autocomplete="off")
+        )
+    }
+)
+
+
+API_KEY_SCHEMA = vol.Schema(
+    {
+        vol.Required(CONF_API_KEY): TextSelector(
             TextSelectorConfig(type=TextSelectorType.PASSWORD, autocomplete="off")
         )
     }
@@ -116,6 +130,7 @@ class WatchHubConfigFlow(ConfigFlow, domain=DOMAIN):
                 "skyshowtime",
                 "hbo_max",
                 "plex",
+                "imdb",
             ],
         )
 
@@ -611,6 +626,8 @@ class WatchHubConfigFlow(ConfigFlow, domain=DOMAIN):
             return await self.async_step_prime_video_reauth()
         if entry_data[CONF_SERVICE] == MaxProvider.key:
             return await self.async_step_hbo_max_reauth()
+        if entry_data[CONF_SERVICE] == IMDB_SERVICE:
+            return await self.async_step_imdb_reauth()
         return await self.async_step_reauth_confirm()
 
     async def async_step_reauth_confirm(
@@ -633,6 +650,60 @@ class WatchHubConfigFlow(ConfigFlow, domain=DOMAIN):
             data_schema=COOKIES_SCHEMA,
             errors=errors,
             description_placeholders={"name": entry.title},
+        )
+
+    # IMDb ratings
+
+    async def _async_check_tmdb(self, key: str) -> str | None:
+        """Try the key. Return the key of an error."""
+        try:
+            await Tmdb(async_get_clientsession(self.hass), key).async_check()
+        except InvalidKeyError:
+            return "imdb_invalid_auth"
+        except LookupFailed as err:
+            _LOGGER.warning("The IMDb ratings could not be added: %s", err)
+            return "imdb_cannot_connect"
+        return None
+
+    async def async_step_imdb(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Ask for a TMDB key, to find titles on IMDb."""
+        await self.async_set_unique_id(IMDB_SERVICE)
+        self._abort_if_unique_id_configured()
+        errors: dict[str, str] = {}
+        if user_input is not None:
+            key = user_input[CONF_API_KEY].strip()
+            if not (error := await self._async_check_tmdb(key)):
+                return self.async_create_entry(
+                    title=IMDB_NAME,
+                    data={CONF_SERVICE: IMDB_SERVICE, CONF_API_KEY: key},
+                )
+            errors["base"] = error
+        return self.async_show_form(
+            step_id="imdb",
+            data_schema=API_KEY_SCHEMA,
+            errors=errors,
+            description_placeholders={"url": TMDB_KEY_URL},
+        )
+
+    async def async_step_imdb_reauth(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Ask for another key after TMDB refused the old one."""
+        errors: dict[str, str] = {}
+        if user_input is not None:
+            key = user_input[CONF_API_KEY].strip()
+            if not (error := await self._async_check_tmdb(key)):
+                return self.async_update_reload_and_abort(
+                    self._get_reauth_entry(), data_updates={CONF_API_KEY: key}
+                )
+            errors["base"] = error
+        return self.async_show_form(
+            step_id="imdb_reauth",
+            data_schema=API_KEY_SCHEMA,
+            errors=errors,
+            description_placeholders={"url": TMDB_KEY_URL},
         )
 
     # Plex

@@ -15,14 +15,21 @@ from collections import Counter
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
 from datetime import timedelta
-from typing import Any
+from typing import Any, ClassVar
 from urllib.parse import quote, unquote
 
 import aiohttp
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.aiohttp_client import async_create_clientsession
 
-from .base import Provider, ProviderAuthError, ProviderError, WatchData, WatchItem
+from .base import (
+    Provider,
+    ProviderAuthError,
+    ProviderError,
+    WatchData,
+    WatchItem,
+    release_year,
+)
 
 BASE_URL = "https://tv.apple.com"
 API_URL = f"{BASE_URL}/api/uts/v3"
@@ -207,10 +214,15 @@ def parse_item(item: Any, *, with_progress: bool) -> WatchItem | None:
     if not url.startswith(f"{BASE_URL}/"):
         url = f"{BASE_URL}/{kind.lower()}/{quote(str(item_id), safe='')}"
     image, poster = _images(item)
+    # An episode or season has an id and a date of its own
+    whole = kind in ("Movie", "Show")
+    catalog_id = item_id if whole else item.get("showId")
     return WatchItem(
         id=str(item_id),
         title=str(title or item_id),
         type=KINDS[kind],
+        year=release_year(item.get("releaseDate")) if whole else None,
+        catalog_id=str(catalog_id) if catalog_id else None,
         url=url,
         image=image,
         poster=poster,
@@ -233,6 +245,8 @@ class AppleTvProvider(Provider):
 
     key = "apple_tv"
     name = "Apple TV"
+    tmdb_names: ClassVar = ("Apple TV", "Apple TV Plus")
+    wikidata_properties: ClassVar = {"movie": "P9586", "show": "P9751"}
     # A private website: keep the number of visits low
     update_interval = timedelta(minutes=30)
 

@@ -20,7 +20,7 @@ from collections.abc import AsyncIterator, Awaitable, Callable, Iterator
 from dataclasses import dataclass, field
 from datetime import timedelta
 from http.cookies import CookieError, SimpleCookie
-from typing import Any
+from typing import Any, ClassVar
 
 import aiohttp
 from homeassistant.core import HomeAssistant
@@ -440,6 +440,8 @@ def parse_item(node: dict[str, Any], *, with_progress: bool) -> WatchItem | None
         id=str(video_id),
         title=str(node.get("displayString") or entity.get("title") or video_id),
         type="movie" if kind == "Movie" else "show",
+        # The year Netflix sends for a series is that of its newest season
+        catalog_id=str(video_id) if kind != "Episode" else None,
         url=f"{BASE_URL}/title/{video_id}",
         image=_image_url(_get({}, artwork, "artwork")),
         # Asked for as a portrait, see ROW_VARIABLES
@@ -458,6 +460,8 @@ class NetflixProvider(Provider):
 
     key = "netflix"
     name = "Netflix"
+    tmdb_names: ClassVar = ("Netflix",)
+    wikidata_properties: ClassVar = {"movie": "P1874", "show": "P1874"}
     # A private website: keep the number of visits low
     update_interval = timedelta(minutes=30)
 

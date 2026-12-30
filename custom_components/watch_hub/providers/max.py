@@ -20,14 +20,21 @@ from collections import Counter
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from datetime import timedelta
-from typing import Any
+from typing import Any, ClassVar
 from urllib.parse import urlencode, urlsplit
 
 import aiohttp
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.aiohttp_client import async_create_clientsession
 
-from .base import Provider, ProviderAuthError, ProviderError, WatchData, WatchItem
+from .base import (
+    Provider,
+    ProviderAuthError,
+    ProviderError,
+    WatchData,
+    WatchItem,
+    release_year,
+)
 from .max_signature import sign_request
 
 _LOGGER = logging.getLogger(__name__)
@@ -148,6 +155,7 @@ def parse_watchlist_item(document: _Document, item: Any) -> WatchItem | None:
         id=str(show_id),
         title=str(attrs["name"]),
         type="movie" if "MOVIE" in show_type.upper() else "show",
+        year=release_year(attrs.get("premiereDate")),
         url=_url(document, show),
         image=_image(document, show, LANDSCAPE_KINDS),
         poster=_image(document, show, POSTER_KINDS),
@@ -188,6 +196,7 @@ def parse_continue_watching_item(document: _Document, item: Any) -> WatchItem | 
         id=str(video_id),
         title=title,
         type="show" if is_episode else "movie",
+        year=release_year(_attrs(show).get("premiereDate")),
         url=_url(document, show) if show else PLAY_URL,
         image=_image(document, video, LANDSCAPE_KINDS),
         poster=_image(document, show, POSTER_KINDS) if show else None,
@@ -422,6 +431,7 @@ class MaxProvider(Provider):
 
     key = "hbo_max"
     name = "HBO Max"
+    tmdb_names: ClassVar = ("HBO Max", "Max")
     # A private app: keep the number of visits low
     update_interval = timedelta(minutes=30)
 

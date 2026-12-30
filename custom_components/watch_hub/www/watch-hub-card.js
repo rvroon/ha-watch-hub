@@ -25,7 +25,8 @@ const STYLE = `
   .notice { margin-top: 12px; }
   .row { display: flex; gap: 12px; overflow-x: auto; padding: 4px; margin: -4px;
          scroll-snap-type: x proximity; scroll-padding: 4px; scrollbar-width: thin; }
-  .row a { flex: 0 0 216px; scroll-snap-align: start; }
+  .tile { position: relative; min-width: 0; }
+  .row .tile { flex: 0 0 216px; scroll-snap-align: start; }
   .grid { display: grid; gap: 14px 12px; grid-template-columns: repeat(auto-fill, minmax(112px, 1fr)); }
   a { display: block; min-width: 0; color: inherit; text-decoration: none; border-radius: 8px; }
   a:focus-visible, button:focus-visible { outline: 2px solid var(--primary-color); outline-offset: 2px; }
@@ -38,6 +39,13 @@ const STYLE = `
               text-align: center; font-size: 14px; color: var(--secondary-text-color); }
   .bar { position: absolute; inset: auto 0 0; height: 4px; background: rgba(0, 0, 0, 0.55); }
   .bar i { display: block; height: 100%; background: var(--primary-color); }
+  a.rating { position: absolute; top: 6px; inset-inline-end: 6px; padding: 3px 7px; border-radius: 6px;
+             background: rgba(0, 0, 0, 0.75); color: #fff; font-size: 12px; font-weight: 500;
+             line-height: 1.4; }
+  .rating span { color: #f5c518; }
+  .heading { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between;
+             gap: 4px 12px; margin: 20px 0 10px; }
+  .heading h3 { margin: 0; }
   .title { color: var(--primary-text-color); margin-top: 6px; font-size: 14px; line-height: 1.3; }
   .title, .detail { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .detail { font-size: 12px; line-height: 1.4; color: var(--secondary-text-color); }
@@ -53,6 +61,25 @@ const timeLeft = (minutes) => {
   if (minutes == null) return null;
   const hours = Math.floor(minutes / 60);
   return `${hours ? `${hours} h ` : ""}${minutes % 60} min left`;
+};
+
+const rating = ({ imdb_id: id, imdb_rating: value, imdb_votes: votes, title }) => {
+  if (!id) return null;
+  const node = el("a", {
+    className: "rating",
+    href: `https://www.imdb.com/title/${encodeURIComponent(id)}/`,
+    target: "_blank",
+    rel: "noopener noreferrer",
+  });
+  if (value == null) {
+    node.textContent = "IMDb";
+    node.title = `${title} on IMDb`;
+  } else {
+    node.append(el("span", { textContent: "★ ", ariaHidden: "true" }), value.toFixed(1));
+    node.title = `${title}: IMDb rating ${value.toFixed(1)}, ${votes.toLocaleString()} votes`;
+  }
+  node.ariaLabel = node.title;
+  return node;
 };
 
 class WatchHubCard extends HTMLElement {
@@ -76,10 +103,16 @@ class WatchHubCard extends HTMLElement {
             },
           },
         },
+        { name: "sort_by_rating", selector: { boolean: {} } },
         { name: "max_items", selector: { number: { min: 1, max: 500, mode: "box" } } },
       ],
       computeLabel: ({ name }) =>
-        ({ title: "Title", show: "Show", max_items: "Titles per list" })[name],
+        ({
+          title: "Title",
+          show: "Show",
+          sort_by_rating: "Sort the watchlist by IMDb rating",
+          max_items: "Titles per list",
+        })[name],
     };
   }
 
@@ -97,6 +130,7 @@ class WatchHubCard extends HTMLElement {
       throw new Error(`"show" must be one of: ${shows.join(", ")}`);
     }
     this._config = { title: "Watch Hub", show: "both", ...config };
+    this._byRating = Boolean(config.sort_by_rating);
     this._render();
   }
 
@@ -186,13 +220,14 @@ class WatchHubCard extends HTMLElement {
     ]
       .map((parts) => parts.filter(Boolean).join(" · "))
       .filter(Boolean);
-    return el(
+    const link = el(
       "a",
       { href: item.url, target: "_blank", rel: "noopener noreferrer", title: item.title },
       art,
       el("div", { className: "title", textContent: item.title }),
       ...details.map((textContent) => el("div", { className: "detail", textContent })),
     );
+    return el("div", { className: "tile" }, link, rating(item));
   }
 
   _section({ key, label, empty }, services, showService) {
@@ -204,13 +239,27 @@ class WatchHubCard extends HTMLElement {
     for (let i = 0; i < Math.max(0, ...lists.map((list) => list.length)); i += 1) {
       items.push(...lists.filter((list) => i < list.length).map((list) => list[i]));
     }
+    const sortable = key === "watchlist" && items.some((item) => item.imdb_rating != null);
+    if (sortable && this._byRating) {
+      items.sort((a, b) => (b.imdb_rating ?? -1) - (a.imdb_rating ?? -1));
+    }
     const shown = items.slice(0, this._config.max_items || undefined);
     const heading = el("h3", { textContent: label });
     heading.append(el("span", { textContent: String(items.length) }));
+    let sort = null;
+    if (sortable) {
+      sort = el("button", { type: "button", className: "sort", textContent: "Best rated first" });
+      sort.setAttribute("aria-pressed", String(this._byRating));
+      sort.addEventListener("click", () => {
+        this._byRating = !this._byRating;
+        this._render();
+        this.shadowRoot.querySelector(".sort")?.focus();
+      });
+    }
     return el(
       "section",
       {},
-      heading,
+      el("div", { className: "heading" }, heading, sort),
       shown.length
         ? el(
             "div",
@@ -237,7 +286,7 @@ class WatchHubCard extends HTMLElement {
         node.addEventListener("click", () => {
           this._filter = id;
           this._render();
-          [...this.shadowRoot.querySelectorAll("button")]
+          [...this.shadowRoot.querySelectorAll(".filters button")]
             .find((other) => other.getAttribute("aria-pressed") === "true")
             ?.focus();
         });

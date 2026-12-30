@@ -23,14 +23,21 @@ from collections import Counter
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from datetime import timedelta
-from typing import Any
+from typing import Any, ClassVar
 from urllib.parse import urlencode, urlsplit
 
 import aiohttp
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.aiohttp_client import async_create_clientsession
 
-from .base import Provider, ProviderAuthError, ProviderError, WatchData, WatchItem
+from .base import (
+    Provider,
+    ProviderAuthError,
+    ProviderError,
+    WatchData,
+    WatchItem,
+    release_year,
+)
 from .skyshowtime_signature import sky_signature
 
 _LOGGER = logging.getLogger(__name__)
@@ -166,6 +173,12 @@ def parse_item(item: Any, *, with_progress: bool) -> WatchItem | None:
         id=str(item_id),
         title=title,
         type=media,
+        # The year of an episode isn't that of the series
+        year=(
+            release_year(item.get("year"))
+            if item.get("type") != "ASSET/EPISODE"
+            else None
+        ),
         url=f"{BASE_URL}/watch/asset{slug}" if slug.startswith("/") else BASE_URL,
         image=_image(item.get("images"), "landscape", "scene169", "titleArt169"),
         poster=_image(item.get("images"), "titleArt34", "nonTitleArt34"),
@@ -199,6 +212,7 @@ class SkyShowtimeProvider(Provider):
 
     key = "skyshowtime"
     name = "SkyShowtime"
+    tmdb_names: ClassVar = ("SkyShowtime",)
     # A private website: keep the number of visits low
     update_interval = timedelta(minutes=30)
 

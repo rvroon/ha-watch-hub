@@ -240,6 +240,11 @@ async def test_lists(hass, prime_entry, site):
         "episode": "Seizoen 1",
         "progress": 25,
         "minutes_left": 30,
+        "year": None,
+        "catalog_id": None,
+        "imdb_id": None,
+        "imdb_rating": None,
+        "imdb_votes": None,
     }
     assert (upcoming.episode, upcoming.progress) == ("S2", None)
     assert (film.type, film.progress, film.minutes_left) == ("movie", 50, None)

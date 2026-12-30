@@ -1,5 +1,15 @@
 # Third-party notices
 
+## IMDb ratings
+
+Information courtesy of [IMDb](https://www.imdb.com). Used with permission.
+
+This product uses the TMDB API but is not endorsed or certified by
+[TMDB](https://www.themoviedb.org). Which service has a title comes from
+[JustWatch](https://www.justwatch.com), through TMDB.
+
+Ids from [Wikidata](https://www.wikidata.org) are available under CC0.
+
 ## Max (HBO Max)
 
 How Max links a device and signs its requests, which endpoints it reads the

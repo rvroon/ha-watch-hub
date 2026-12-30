@@ -6,12 +6,12 @@ there is no second sign-in and no token to store.
 
 from __future__ import annotations
 
-from typing import Any
+from typing import Any, ClassVar
 from urllib.parse import quote
 
 from homeassistant.core import HomeAssistant
 
-from .base import Provider, ProviderError, WatchData, WatchItem
+from .base import Provider, ProviderError, WatchData, WatchItem, release_year
 
 APP_URL = "https://app.plex.tv/desktop/#!"
 
@@ -25,6 +25,27 @@ def _progress(media: Any) -> tuple[int | None, int | None]:
         round(100 * position / media.duration),
         round((media.duration - position) / 60000),
     )
+
+
+def _attribute(media: Any, name: str) -> str:
+    """Read what Plex sent. Asking media itself for a missing value reloads it."""
+    data = getattr(media, "_data", None)
+    return str(data.get(name) or "") if data is not None else ""
+
+
+def _catalog_id(guid: str) -> str | None:
+    """Return the last part of an id like plex://show/5d9c086c46115600200aa2fe."""
+    return guid.rsplit("/", 1)[1] if guid.startswith("plex://") else None
+
+
+def _imdb_id(media: Any) -> str | None:
+    """Return the IMDb id, when Plex sent the ids of other sites along."""
+    data = getattr(media, "_data", None)
+    for guid in data.findall("Guid") if data is not None else []:
+        site, _, value = str(guid.get("id") or "").partition("://")
+        if site == "imdb" and value:
+            return value
+    return None
 
 
 def continue_watching_item(media: Any, server_id: str) -> WatchItem | None:
@@ -43,6 +64,12 @@ def continue_watching_item(media: Any, server_id: str) -> WatchItem | None:
         id=str(media.ratingKey),
         title=media.grandparentTitle if is_episode else media.title,
         type="show" if is_episode else "movie",
+        # The year and IMDb id of an episode aren't those of the series
+        year=None if is_episode else release_year(_attribute(media, "year")),
+        catalog_id=_catalog_id(
+            _attribute(media, "grandparentGuid" if is_episode else "guid")
+        ),
+        imdb_id=None if is_episode else _imdb_id(media),
         url=f"{APP_URL}/server/{server_id}/details?key={key}",
         image=proxied(media.ratingKey) if is_episode else None,
         poster=proxied(media.grandparentRatingKey if is_episode else media.ratingKey),
@@ -69,6 +96,9 @@ def watchlist_item(media: Any) -> WatchItem:
         id=str(media.ratingKey),
         title=media.title,
         type=media.type,
+        year=release_year(_attribute(media, "year")),
+        catalog_id=_catalog_id(_attribute(media, "guid")),
+        imdb_id=_imdb_id(media),
         url=f"{APP_URL}/provider/tv.plex.provider.discover/details?key={key}",
         poster=thumb if thumb.startswith("https://") else None,
     )
@@ -79,6 +109,7 @@ class PlexProvider(Provider):
 
     key = "plex"
     name = "Plex"
+    wikidata_properties: ClassVar = {"movie": "P11460", "show": "P11460"}
 
     def __init__(self, hass: HomeAssistant, server_id: str) -> None:
         """Initialize the provider."""
@@ -113,7 +144,9 @@ class PlexProvider(Provider):
             watchlist = (
                 [
                     watchlist_item(media)
-                    for media in account.watchlist(sort="watchlistedAt:desc")
+                    for media in account.watchlist(
+                        sort="watchlistedAt:desc", includeGuids=1
+                    )
                 ]
                 if account
                 else []
