@@ -256,9 +256,9 @@ max_items: 30 # per list, leave out to show everything
 ```
 
 Select a title to open it at its service. With more than one service, buttons at
-the top filter the lists by service. **Movies** and **TV shows** filter them by type;
-select the active one again to show everything. The round arrow
-[refreshes the lists](#refresh-the-lists). With [TMDB](#tmdb) added, select a rating to open
+the top filter the lists by service. The film and TV icons show only movies or only TV
+shows; select the active one again to show everything. The round arrows
+[refresh the lists](#refresh-the-lists). With [TMDB](#tmdb) added, select a rating to open
 the title on IMDb, or **Best rated first** to sort the watchlist.
 
 With only `continue_watching`, the titles show as posters, like the watchlist.
@@ -279,7 +279,7 @@ Everyone who can sign in to your Home Assistant can see the lists.
 
 ## Refresh the lists
 
-Select the round arrow on the [card](#card) to read the lists of all services right
+Select the round arrows on the [card](#card) to read the lists of all services right
 away. Automations can do the same with the action `watch_hub.refresh`, for example
 when the TV turns on:
 

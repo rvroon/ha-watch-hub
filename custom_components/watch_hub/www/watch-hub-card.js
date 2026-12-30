@@ -10,8 +10,8 @@ const SEEN = { key: "seen", label: "Seen" };
 
 /* Narrow down the lists. Pressing the active one again shows everything. */
 const TYPES = [
-  { key: "movie", label: "Movies", empty: "No movies here." },
-  { key: "show", label: "TV shows", empty: "No TV shows here." },
+  { key: "movie", label: "Movies", icon: "mdi:movie", empty: "No movies here." },
+  { key: "show", label: "TV shows", icon: "mdi:television-box", empty: "No TV shows here." },
 ];
 
 /* Icons of the custom-brand-icons package, by service. */
@@ -43,6 +43,8 @@ const STYLE = `
   button.icon { display: grid; place-items: center; min-width: 44px; padding: 0 6px;
                 --mdc-icon-size: 30px; }
   .top { flex: 1 1 auto; display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+  .types button { display: grid; place-items: center; min-width: 44px; padding: 0 6px; --mdc-icon-size: 22px; }
+  .types ha-icon { display: block; height: 22px; }
   button.refresh { display: grid; place-items: center; flex: none; width: 36px; padding: 0;
                    margin-inline-start: auto; --mdc-icon-size: 20px; }
   .refresh ha-icon { display: block; height: 20px; }
@@ -306,7 +308,7 @@ class WatchHubCard extends HTMLElement {
     const button = el(
       "button",
       { type: "button", className: "refresh", title: label, ariaLabel: label },
-      el("ha-icon", { icon: "mdi:refresh", ariaHidden: "true" }),
+      el("ha-icon", { icon: "mdi:sync", ariaHidden: "true" }),
     );
     // Not disabled, as that would take the focus away
     button.setAttribute("aria-busy", String(this._refreshing));
@@ -327,8 +329,12 @@ class WatchHubCard extends HTMLElement {
 
   _typeButtons() {
     const group = el("div", { className: "types", role: "group", ariaLabel: "Type" });
-    for (const { key, label } of TYPES) {
-      const button = el("button", { type: "button", textContent: label });
+    for (const { key, label, icon } of TYPES) {
+      const button = el(
+        "button",
+        { type: "button", title: label, ariaLabel: label },
+        el("ha-icon", { icon, ariaHidden: "true" }),
+      );
       button.setAttribute("aria-pressed", String(this._type === key));
       button.addEventListener("click", () => {
         this._type = this._type === key ? null : key;
