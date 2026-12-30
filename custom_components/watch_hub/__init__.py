@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from hashlib import sha256
 from pathlib import Path
 
 from homeassistant.components.frontend import add_extra_js_url, remove_extra_js_url
@@ -10,7 +11,7 @@ from homeassistant.const import CONF_API_KEY, Platform
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import config_validation as cv
 from homeassistant.helpers.typing import ConfigType
-from homeassistant.loader import async_get_integration
+from homeassistant.util.hass_dict import HassKey
 
 from .const import CARD_FILE, CONF_SERVICE, DOMAIN, URL_BASE
 from .coordinator import (
@@ -23,19 +24,23 @@ from .websocket import async_register
 
 CONFIG_SCHEMA = cv.config_entry_only_config_schema(DOMAIN)
 PLATFORMS = [Platform.SENSOR]
+WWW = Path(__file__).parent / "www"
+DATA_CARD_URL: HassKey[str] = HassKey(f"{DOMAIN}_card_url")
 
 
-async def _card_url(hass: HomeAssistant) -> str:
-    # The version makes browsers load the new card after an update
-    integration = await async_get_integration(hass, DOMAIN)
-    return f"{URL_BASE}/{CARD_FILE}?v={integration.version}"
+def _card_url() -> str:
+    """Return an address that changes with the card, so browsers load the new one."""
+    content = (WWW / CARD_FILE).read_bytes()
+    return f"{URL_BASE}/{CARD_FILE}?v={sha256(content).hexdigest()[:12]}"
 
 
 async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
     """Serve the card and its data."""
     await hass.http.async_register_static_paths(
-        [StaticPathConfig(URL_BASE, str(Path(__file__).parent / "www"), False)]
+        [StaticPathConfig(URL_BASE, str(WWW), False)]
     )
+    # Once, as an update replaces the file before the restart
+    hass.data[DATA_CARD_URL] = await hass.async_add_executor_job(_card_url)
     async_register(hass)
     return True
 
@@ -61,7 +66,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: WatchHubConfigEntry) -> 
     entry.async_on_unload(entry.async_on_state_change(coordinator.async_notify_cards))
     entry.async_on_unload(coordinator.async_notify_cards)
 
-    add_extra_js_url(hass, await _card_url(hass))
+    add_extra_js_url(hass, hass.data[DATA_CARD_URL])
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
     return True
 
@@ -78,5 +83,5 @@ async def async_unload_entry(hass: HomeAssistant, entry: WatchHubConfigEntry) ->
         return False
     others = async_loaded_services(hass)
     if not any(other.entry_id != entry.entry_id for other in others):
-        remove_extra_js_url(hass, await _card_url(hass))
+        remove_extra_js_url(hass, hass.data[DATA_CARD_URL])
     return True

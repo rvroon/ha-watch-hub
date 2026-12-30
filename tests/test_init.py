@@ -1,7 +1,12 @@
 """Test setup, sensors and the data for the card."""
 
+import re
+from unittest.mock import patch
+
 from homeassistant.config_entries import ConfigEntryState
 from requests.exceptions import ConnectionError as RequestsConnectionError
+
+from custom_components import watch_hub
 
 
 async def test_sensors(hass, entry):
@@ -51,11 +56,23 @@ async def test_card_data(hass, entry, server, hass_ws_client):
 
 
 async def test_reload_and_unload(hass, entry, plex):
-    assert plex.add_js.call_args.args[1] == "/watch_hub/watch-hub-card.js?v=0.1.0"
+    url = plex.add_js.call_args.args[1]
+    assert re.fullmatch(r"/watch_hub/watch-hub-card\.js\?v=[0-9a-f]{12}", url)
     await hass.config_entries.async_reload(entry.entry_id)
     assert entry.state is ConfigEntryState.LOADED
     assert await hass.config_entries.async_unload(entry.entry_id)
     assert plex.remove_js.call_args.args[1] == plex.add_js.call_args.args[1]
+
+
+def test_card_url_follows_content(tmp_path):
+    """Browsers keep the card until its address changes."""
+    card = tmp_path / "watch-hub-card.js"
+    with patch.object(watch_hub, "WWW", tmp_path):
+        card.write_text("old")
+        old = watch_hub._card_url()
+        assert watch_hub._card_url() == old
+        card.write_text("new")
+        assert watch_hub._card_url() != old
 
 
 async def test_no_account(hass, entry, server):
