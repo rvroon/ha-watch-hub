@@ -10,7 +10,7 @@
           "skyshowtime": "SkyShowtime",
           "hbo_max": "HBO Max",
           "plex": "Plex",
-          "imdb": "IMDb ratings (for all services)"
+          "tmdb": "TMDB (ratings and new episodes)"
         }
       },
       "apple_tv": {
@@ -153,9 +153,9 @@
         "description": "HBO Max dropped the link for {name}. Link it again:\n\n1. On a device signed in to HBO Max, open **{url}**.\n2. When asked, enter this code: **{code}**\n3. Choose your profile if it asks, then come back here and press **Submit**.",
         "submit": "Submit"
       },
-      "imdb": {
-        "title": "Add IMDb ratings",
-        "description": "Shows the IMDb rating of the titles on all your lists. Titles are looked up at Wikidata and TMDB, so those websites get to see the titles, but nothing about your accounts.\n\n1. Create a free account at themoviedb.org.\n2. Open [the API settings]({url}) and request a key for personal use.\n3. Paste the **API Key** or the **API Read Access Token** below.\n\nThis product uses the TMDB API but is not endorsed or certified by TMDB.",
+      "tmdb": {
+        "title": "Add TMDB",
+        "description": "Shows the IMDb rating of the titles on all your lists, and brings back a series you've seen when it has a new episode. Titles are looked up at Wikidata and TMDB, so those websites get to see the titles, but nothing about your accounts.\n\n1. Create a free account at themoviedb.org.\n2. Open [the API settings]({url}) and request a key for personal use.\n3. Paste the **API Key** or the **API Read Access Token** below.\n\nThis product uses the TMDB API but is not endorsed or certified by TMDB.",
         "data": {
           "api_key": "TMDB API key"
         },
@@ -163,9 +163,9 @@
           "api_key": "Home Assistant keeps it in its own storage, which is part of your backups."
         }
       },
-      "imdb_reauth": {
+      "tmdb_reauth": {
         "title": "Replace the TMDB key",
-        "description": "TMDB doesn't accept the key for the IMDb ratings anymore. Copy a new one from [the API settings]({url}).",
+        "description": "TMDB doesn't accept the key anymore. Copy a new one from [the API settings]({url}).",
         "data": {
           "api_key": "TMDB API key"
         },
@@ -196,8 +196,8 @@
       "prime_video_missing_cookies": "The sign-in cookie (its name starts with `at-`) is missing. Copy the whole cookie value from the storefront request.",
       "prime_video_invalid_auth": "Amazon doesn't accept these cookies. Sign in again in a private window and copy new ones.",
       "prime_video_cannot_connect": "Couldn't read Prime Video. The Home Assistant log has the reason.",
-      "imdb_invalid_auth": "TMDB doesn't accept this key. Copy the whole API key or read access token.",
-      "imdb_cannot_connect": "Couldn't reach TMDB. The Home Assistant log has the reason."
+      "tmdb_invalid_auth": "TMDB doesn't accept this key. Copy the whole API key or read access token.",
+      "tmdb_cannot_connect": "Couldn't reach TMDB. The Home Assistant log has the reason."
     }
   },
   "entity": {

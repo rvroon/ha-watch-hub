@@ -310,9 +310,9 @@ async def settle(hass):
 async def add_ratings(hass):
     entry = MockConfigEntry(
         domain="watch_hub",
-        title="IMDb ratings",
-        unique_id="imdb",
-        data={"service": "imdb", "api_key": KEY},
+        title="TMDB",
+        unique_id="tmdb",
+        data={"service": "tmdb", "api_key": KEY},
     )
     entry.add_to_hass(hass)
     assert await hass.config_entries.async_setup(entry.entry_id)
@@ -427,7 +427,7 @@ async def test_refused_key(hass, entry, sites):
     [flow] = hass.config_entries.flow.async_progress()
     assert (flow["context"]["source"], flow["step_id"]) == (
         SOURCE_REAUTH,
-        "imdb_reauth",
+        "tmdb_reauth",
     )
     calls = len(sites.calls("themoviedb"))
     await entry.runtime_data.async_refresh()
@@ -436,7 +436,7 @@ async def test_refused_key(hass, entry, sites):
 
     configure = hass.config_entries.flow.async_configure
     answer = await configure(flow["flow_id"], {"api_key": "wrong"})
-    assert answer["errors"] == {"base": "imdb_invalid_auth"}
+    assert answer["errors"] == {"base": "tmdb_invalid_auth"}
     sites.tmdb_status = 200
     answer = await configure(flow["flow_id"], {"api_key": " new "})
     assert answer["reason"] == "reauth_successful"
@@ -449,18 +449,18 @@ async def test_add(hass, plex, sites):
     async def start():
         flow = hass.config_entries.flow
         menu = await flow.async_init("watch_hub", context={"source": SOURCE_USER})
-        return await flow.async_configure(menu["flow_id"], {"next_step_id": "imdb"})
+        return await flow.async_configure(menu["flow_id"], {"next_step_id": "tmdb"})
 
     form = await start()
     assert form["type"] is FlowResultType.FORM
     sites.tmdb_status = 503
     configure = hass.config_entries.flow.async_configure
     answer = await configure(form["flow_id"], {"api_key": KEY})
-    assert answer["errors"] == {"base": "imdb_cannot_connect"}
+    assert answer["errors"] == {"base": "tmdb_cannot_connect"}
     sites.tmdb_status = 200
     answer = await configure(form["flow_id"], {"api_key": KEY})
     assert answer["type"] is FlowResultType.CREATE_ENTRY
-    assert answer["data"] == {"service": "imdb", "api_key": KEY}
+    assert answer["data"] == {"service": "tmdb", "api_key": KEY}
     assert (await start())["reason"] == "already_configured"
 
 

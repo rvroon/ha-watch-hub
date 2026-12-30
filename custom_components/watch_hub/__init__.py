@@ -19,9 +19,10 @@ from .coordinator import (
     WatchHubCoordinator,
     async_loaded_services,
 )
-from .imdb import DATA_IMDB, SERVICE, ImdbRatings
+from .imdb import DATA_IMDB, ImdbRatings
 from .seen import DATA_SEEN, SeenTitles
 from .services import async_register_services
+from .tmdb import SERVICE
 from .websocket import async_register
 
 CONFIG_SCHEMA = cv.config_entry_only_config_schema(DOMAIN)
@@ -52,7 +53,7 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
 
 
 async def async_setup_entry(hass: HomeAssistant, entry: WatchHubConfigEntry) -> bool:
-    """Set up one streaming service, or the ratings for all of them."""
+    """Set up one streaming service, or TMDB for all of them."""
     if entry.data[CONF_SERVICE] == SERVICE:
         ratings = ImdbRatings(hass, entry.data[CONF_API_KEY])
         await ratings.async_load()
@@ -78,7 +79,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: WatchHubConfigEntry) -> 
 
 
 async def async_unload_entry(hass: HomeAssistant, entry: WatchHubConfigEntry) -> bool:
-    """Unload a streaming service, or the ratings."""
+    """Unload a streaming service, or TMDB."""
     if entry.data[CONF_SERVICE] == SERVICE:
         hass.data.pop(DATA_IMDB, None)
         for service in async_loaded_services(hass):

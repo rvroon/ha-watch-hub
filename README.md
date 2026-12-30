@@ -153,11 +153,14 @@ reverse-engineered from the GPL [slyguy](https://github.com/matthuisman/slyguy.a
 Kodi add-on — facts only, no code copied, so the project stays MIT. See
 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
 
-## IMDb ratings
+## TMDB
 
-Watch Hub can show the IMDb rating of the titles on all your lists. It's off until
-you add it: choose **Add integration > Watch Hub > IMDb ratings** and enter a free
-API key of [TMDB](https://www.themoviedb.org/settings/api).
+With a free API key of [TMDB](https://www.themoviedb.org/settings/api), Watch Hub
+
+- shows the IMDb rating of the titles on all your lists;
+- brings back [a series you've seen](#seen-titles) when it has a new episode.
+
+To add it, choose **Add integration > Watch Hub > TMDB** and enter the key.
 
 A title is found on IMDb by the first of these that knows it:
 
@@ -187,8 +190,7 @@ list at the service doesn't change.
 A film stays away until you put it back. A series returns by itself when:
 
 - a new episode has aired, according to TMDB. Watch Hub asks once a day. This needs
-  [IMDb ratings](#imdb-ratings), which has the TMDB key, and a title that was found
-  on IMDb;
+  the [TMDB](#tmdb) key, and a title that was found on IMDb;
 - another episode of it is in Continue watching.
 
 An episode can air before your service has it, so a series may return a little early.
@@ -219,7 +221,7 @@ max_items: 30 # per list, leave out to show everything
 ```
 
 Select a title to open it at its service. With more than one service, buttons at
-the top filter the lists. With [IMDb ratings](#imdb-ratings), select a rating to open
+the top filter the lists. With [TMDB](#tmdb) added, select a rating to open
 the title on IMDb, or **Best rated first** to sort the watchlist.
 
 With only `continue_watching`, the titles show as posters, like the watchlist.

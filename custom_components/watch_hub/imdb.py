@@ -40,9 +40,6 @@ from .tmdb import (
 
 _LOGGER = logging.getLogger(__name__)
 
-NAME = "IMDb ratings"
-SERVICE = "imdb"
-
 WIKIDATA_URL = "https://query.wikidata.org/sparql"
 RATINGS_URL = "https://datasets.imdbws.com/title.ratings.tsv.gz"
 RATINGS_FILE = "title.ratings.tsv.gz"

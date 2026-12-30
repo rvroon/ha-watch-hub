@@ -393,7 +393,7 @@ async def test_with_tmdb(hass, entry, server, freezer, monkeypatch):
         "custom_components.watch_hub.imdb.ImdbRatings._update_ratings", nothing
     )
     ratings = MockConfigEntry(
-        domain="watch_hub", data={"service": "imdb", "api_key": "key"}
+        domain="watch_hub", data={"service": "tmdb", "api_key": "key"}
     )
     ratings.add_to_hass(hass)
     assert await hass.config_entries.async_setup(ratings.entry_id)
