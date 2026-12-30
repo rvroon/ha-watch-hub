@@ -460,6 +460,7 @@ class NetflixProvider(Provider):
 
     key = "netflix"
     name = "Netflix"
+    tmdb_names: ClassVar = ("Netflix",)
     wikidata_properties: ClassVar = {"movie": "P1874", "show": "P1874"}
     # A private website: keep the number of visits low
     update_interval = timedelta(minutes=30)

@@ -17,7 +17,7 @@ import logging
 import re
 import time
 import unicodedata
-from collections.abc import Iterable
+from collections import Counter
 from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any
@@ -52,6 +52,15 @@ WIKIDATA_BATCH = 100
 PARALLEL_SEARCHES = 5
 SAVE_DELAY = 10
 
+# How sure to be when a title isn't on the service according to TMDB
+FEW_VOTES = 100
+# How many titles to look at in detail for one title on a list
+MAX_CANDIDATES = 10
+MAX_OTHER_NAMES = 3
+# Raise this when titles have to be matched again after an update
+RULES = 2
+
+_SEASON_RE = re.compile(r"\s+[-\u2013]\s+\w+\s+\d{1,2}$")
 _IMDB_ID_RE = re.compile(r"tt\d{5,12}")
 _CATALOG_ID_RE = re.compile(r"[\w.-]{1,100}", re.ASCII)
 
@@ -72,6 +81,14 @@ class Rating:
     votes: int
 
 
+@dataclass(frozen=True, slots=True)
+class Candidate:
+    """A title on TMDB that may be the one on the list."""
+
+    year: int | None
+    votes: int
+
+
 # --- Matching ----------------------------------------------------------------
 
 
@@ -83,43 +100,58 @@ def normalize(title: str) -> str:
     return " ".join(re.findall(r"\w+", text))
 
 
-def pick_match(
-    item: WatchItem, results: Iterable[dict[str, Any]], this_year: int
+def search_title(item: WatchItem) -> str:
+    """Return the title without the season, as in "Butterfly - Season 1"."""
+    if item.type == "movie":
+        return item.title
+    return _SEASON_RE.sub("", item.title) or item.title
+
+
+def near_year(item: WatchItem, found: dict[int, Candidate]) -> dict[int, Candidate]:
+    """Leave out the titles of another year, when the service tells the year."""
+    if not item.year:
+        return found
+    near = {
+        key: candidate
+        for key, candidate in found.items()
+        if candidate.year and abs(candidate.year - item.year) <= 1
+    }
+    # The year of a series can be that of a later season
+    return near if near or item.type == "movie" else found
+
+
+def choose(
+    found: dict[int, Candidate], on_service: set[int], this_year: int
 ) -> int | None:
     """Return the TMDB id of the only title it can be, None when in doubt."""
-    wanted = normalize(item.title)
-    if not wanted:
+    if here := {key: found[key] for key in found.keys() & on_service}:
+        found = here
+    elif len(found) == 1 and next(iter(found.values())).votes < FEW_VOTES:
+        # Hardly known and not on the service: probably just the same name
         return None
-    found: dict[int, tuple[int | None, int]] = {}
-    for result in results:
-        names = (
-            result.get(key)
-            for key in ("title", "name", "original_title", "original_name")
-        )
-        if wanted in {normalize(name) for name in names if name} and result.get("id"):
-            date = result.get("release_date") or result.get("first_air_date")
-            votes = result.get("vote_count") or 0
-            found[int(result["id"])] = (release_year(date), int(votes))
-
-    if item.year:
-        near = {
-            key: value
-            for key, value in found.items()
-            if value[0] and abs(value[0] - item.year) <= 1
-        }
-        # The year of a series can be that of a later season
-        if near or item.type == "movie":
-            found = near
     if len(found) > 1:
         # Most names were used before by something hardly anyone has seen. A
         # recent title has few votes too, so that one stays in the running.
-        most = max(votes for _, votes in found.values())
+        most = max(candidate.votes for candidate in found.values())
         found = {
-            key: (year, votes)
-            for key, (year, votes) in found.items()
-            if votes * 50 >= most or (year and year >= this_year - 1)
+            key: candidate
+            for key, candidate in found.items()
+            if candidate.votes * 50 >= most
+            or (candidate.year and candidate.year >= this_year - 1)
         }
     return next(iter(found)) if len(found) == 1 else None
+
+
+def _names(value: Any) -> set[str]:
+    """Return every title in a part of an answer of TMDB."""
+    if isinstance(value, list):
+        return {name for part in value for name in _names(part)}
+    if not isinstance(value, dict):
+        return set()
+    titles = (
+        value.get(key) for key in ("title", "name", "original_title", "original_name")
+    )
+    return {normalize(title) for title in titles if isinstance(title, str) and title}
 
 
 # --- Websites ----------------------------------------------------------------
@@ -144,12 +176,19 @@ class Tmdb:
     """The few parts of the TMDB API that Watch Hub needs."""
 
     def __init__(
-        self, session: aiohttp.ClientSession, key: str, language: str = "en-US"
+        self,
+        session: aiohttp.ClientSession,
+        key: str,
+        language: str = "en-US",
+        country: str | None = None,
     ) -> None:
         """Initialize. Takes an API key as well as a read access token."""
         self._session = session
         self._key = key
         self._languages = tuple(dict.fromkeys((language, "en-US")))
+        self._country = country
+        # The services TMDB mentions, to check that their names are right
+        self.services: Counter[str] = Counter()
 
     async def _get(self, path: str, **params: str) -> Any:
         headers = {"Accept": "application/json"}
@@ -165,34 +204,94 @@ class Tmdb:
         """Raise an error when the key doesn't work."""
         await self._get("configuration")
 
-    async def async_find(self, item: WatchItem) -> str | None:
+    async def async_find(
+        self, item: WatchItem, service_names: tuple[str, ...] = ()
+    ) -> str | None:
         """Search a title and return its IMDb id."""
         kind = "movie" if item.type == "movie" else "tv"
+        title = search_title(item)
+        if not (wanted := normalize(title)):
+            return None
+
         # A service can show the local or the English title
-        answers = [
-            await self._get(f"search/{kind}", query=item.title, language=language)
-            for language in self._languages
-        ]
-        results = [
-            result
-            for answer in answers
-            for result in (answer.get("results") if isinstance(answer, dict) else None)
-            or []
-        ]
-        match = pick_match(item, _merged(results), dt_util.utcnow().year)
+        results: dict[int, Candidate] = {}
+        found: dict[int, Candidate] = {}
+        for language in self._languages:
+            answer = await self._get(f"search/{kind}", query=title, language=language)
+            for result in answer.get("results") or []:
+                date = result.get("release_date") or result.get("first_air_date")
+                candidate = Candidate(
+                    release_year(date), int(result.get("vote_count") or 0)
+                )
+                results.setdefault(int(result["id"]), candidate)
+                if wanted in _names(result):
+                    found[int(result["id"])] = candidate
+
+        details: dict[int, dict[str, Any]] = {}
+
+        async def load(keys: list[int]) -> None:
+            for key in keys:
+                details[key] = await self._get(
+                    f"{kind}/{key}",
+                    append_to_response="external_ids,watch/providers,"
+                    "alternative_titles,translations",
+                )
+
+        if not found:
+            # TMDB also searches titles in other languages and other spellings,
+            # but doesn't tell which one it found
+            await load(list(results)[:MAX_OTHER_NAMES])
+            found = {
+                key: results[key]
+                for key, detail in details.items()
+                if wanted in _other_names(detail)
+            }
+        if not (found := near_year(item, found)):
+            return None
+
+        most_known = sorted(found, key=lambda key: found[key].votes, reverse=True)
+        found = {key: found[key] for key in most_known[:MAX_CANDIDATES]}
+        await load([key for key in found if key not in details])
+        if item.year and len(found) == 1:
+            [match] = found
+        else:
+            on_service = {
+                key for key in found if self._is_on(details[key], service_names)
+            }
+            if not service_names or not self._country:
+                # Can't tell, so don't hold it against the title
+                on_service = set(found)
+            match = choose(found, on_service, dt_util.utcnow().year)
         if match is None:
             return None
-        ids = await self._get(f"{kind}/{match}/external_ids")
-        return _valid_id(ids.get("imdb_id") if isinstance(ids, dict) else None)
+        ids = details[match].get("external_ids") or {}
+        return _valid_id(ids.get("imdb_id"))
+
+    def _is_on(self, detail: dict[str, Any], service_names: tuple[str, ...]) -> bool:
+        """Tell if a service has the title in this country, says JustWatch."""
+        countries = (detail.get("watch/providers") or {}).get("results") or {}
+        offers = countries.get(self._country) or {}
+        names = {
+            str(offer.get("provider_name"))
+            for way in ("flatrate", "ads", "free")
+            for offer in offers.get(way) or []
+        }
+        self.services.update(names)
+        wanted = tuple(normalize(name) for name in service_names)
+        # "Netflix Standard with Ads" is Netflix, but "HBO Max Amazon Channel"
+        # is sold by another service
+        return any(
+            f"{normalize(name)} ".startswith(tuple(f"{want} " for want in wanted))
+            and "channel" not in name.casefold()
+            for name in names
+        )
 
 
-def _merged(results: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    """Leave out results that are the same in both languages."""
-    return list(
-        {
-            (result.get("id"), result.get("title") or result.get("name")): result
-            for result in results
-        }.values()
+def _other_names(detail: dict[str, Any]) -> set[str]:
+    other = detail.get("alternative_titles") or {}
+    translations = (detail.get("translations") or {}).get("translations") or []
+    return _names(other.get("titles") or other.get("results") or []) | _names(
+        [translation.get("data") for translation in translations]
     )
 
 
@@ -279,7 +378,7 @@ class ImdbRatings:
         language = hass.config.language
         if hass.config.country and "-" not in language:
             language = f"{language}-{hass.config.country}"
-        self._tmdb = Tmdb(self._session, key, language)
+        self._tmdb = Tmdb(self._session, key, language, hass.config.country)
         self._store: Store[dict[str, Any]] = Store(hass, 1, f"{DOMAIN}.imdb")
         self._path = Path(hass.config.cache_path(DOMAIN, RATINGS_FILE))
         # By title: the IMDb id or None, and when it was looked up
@@ -292,7 +391,9 @@ class ImdbRatings:
 
     async def async_load(self) -> None:
         """Load the titles that were found before."""
-        self._matches = await self._store.async_load() or {}
+        stored = await self._store.async_load() or {}
+        if stored.get("rules") == RULES:
+            self._matches = stored["matches"]
 
     # Lists
 
@@ -374,10 +475,12 @@ class ImdbRatings:
                 if self._key_refused:
                     return
                 try:
-                    imdb_id = await self._tmdb.async_find(item)
+                    imdb_id = await self._tmdb.async_find(item, provider.tmdb_names)
                 except InvalidKeyError:
                     self._key_refused = True
                     raise
+                except (AttributeError, KeyError, TypeError, ValueError):
+                    raise LookupFailed("TMDB sent an unknown answer") from None
                 self._remember(key, imdb_id)
 
         errors = [
@@ -398,7 +501,9 @@ class ImdbRatings:
 
     def _remember(self, key: str, imdb_id: str | None) -> None:
         self._matches[key] = {"id": imdb_id, "checked": time.time()}
-        self._store.async_delay_save(lambda: self._matches, SAVE_DELAY)
+        self._store.async_delay_save(
+            lambda: {"rules": RULES, "matches": self._matches}, SAVE_DELAY
+        )
 
     # Ratings
 
@@ -452,6 +557,7 @@ class ImdbRatings:
             "titles_found": found,
             "titles_not_found": len(self._matches) - found,
             "ratings": sum(1 for rating in self._ratings.values() if rating),
+            "services_on_tmdb": dict(self._tmdb.services.most_common(30)),
         }
 
 

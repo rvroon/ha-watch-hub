@@ -245,6 +245,7 @@ class AppleTvProvider(Provider):
 
     key = "apple_tv"
     name = "Apple TV"
+    tmdb_names: ClassVar = ("Apple TV", "Apple TV Plus")
     wikidata_properties: ClassVar = {"movie": "P9586", "show": "P9751"}
     # A private website: keep the number of visits low
     update_interval = timedelta(minutes=30)

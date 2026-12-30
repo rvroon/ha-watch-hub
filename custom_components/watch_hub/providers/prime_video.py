@@ -17,7 +17,7 @@ from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
 from datetime import timedelta
 from http.cookies import CookieError, SimpleCookie
-from typing import Any
+from typing import Any, ClassVar
 from urllib.parse import urlsplit
 
 import aiohttp
@@ -291,6 +291,7 @@ class PrimeVideoProvider(Provider):
 
     key = "prime_video"
     name = "Prime Video"
+    tmdb_names: ClassVar = ("Amazon Prime Video", "Prime Video")
     # A private website: keep the number of visits low
     update_interval = timedelta(minutes=30)
 

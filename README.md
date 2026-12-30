@@ -164,11 +164,12 @@ A title is found on IMDb by the first of these that knows it:
 1. the service itself, which only Plex does;
 2. [Wikidata](https://www.wikidata.org), by the id the title has at Netflix, Apple TV
    or Plex;
-3. a search by title on TMDB.
+3. a search by title on TMDB, including translated titles and other spellings.
 
-Titles that share their name with another well-known one, such as Dune or The
-Office, get no rating when the service doesn't tell the year: no rating is better
-than that of the wrong title. Titles that weren't found are tried again after a week.
+When titles share a name, such as Dune or The Office, Watch Hub picks the one of the
+right year, or else the one that TMDB says is on that service in your country. If
+that doesn't settle it, there is no rating: that is better than the rating of the
+wrong title. Titles that weren't found are tried again after a week.
 
 Wikidata and TMDB get to see the titles or their ids, but nothing about your
 accounts. The ratings come from a file of about 9 MB that Home Assistant downloads
@@ -209,7 +210,7 @@ Everyone who can sign in to your Home Assistant can see the lists.
 
 The sensors and the card need no changes. To help find the titles on IMDb, set `year`
 and, when Wikidata has a property for the service, `catalog_id` and
-`wikidata_properties`.
+`wikidata_properties`. Set `tmdb_names` to what TMDB calls the service.
 
 ## Develop
 

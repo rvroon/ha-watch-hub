@@ -23,7 +23,7 @@ from collections import Counter
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from datetime import timedelta
-from typing import Any
+from typing import Any, ClassVar
 from urllib.parse import urlencode, urlsplit
 
 import aiohttp
@@ -212,6 +212,7 @@ class SkyShowtimeProvider(Provider):
 
     key = "skyshowtime"
     name = "SkyShowtime"
+    tmdb_names: ClassVar = ("SkyShowtime",)
     # A private website: keep the number of visits low
     update_interval = timedelta(minutes=30)
 

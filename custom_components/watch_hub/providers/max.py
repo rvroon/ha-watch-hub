@@ -20,7 +20,7 @@ from collections import Counter
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from datetime import timedelta
-from typing import Any
+from typing import Any, ClassVar
 from urllib.parse import urlencode, urlsplit
 
 import aiohttp
@@ -431,6 +431,7 @@ class MaxProvider(Provider):
 
     key = "hbo_max"
     name = "HBO Max"
+    tmdb_names: ClassVar = ("HBO Max", "Max")
     # A private app: keep the number of visits low
     update_interval = timedelta(minutes=30)
 

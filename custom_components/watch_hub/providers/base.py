@@ -73,6 +73,8 @@ class Provider(ABC):
     update_interval = timedelta(minutes=15)
     # The Wikidata properties that hold WatchItem.catalog_id, by item type
     wikidata_properties: ClassVar[dict[str, str]] = {}
+    # What TMDB calls the service, to tell titles with the same name apart
+    tmdb_names: ClassVar[tuple[str, ...]] = ()
 
     @abstractmethod
     async def async_fetch(self) -> WatchData:

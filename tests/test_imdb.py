@@ -33,16 +33,21 @@ def item(title="Dune", kind="movie", **kwargs):
     return WatchItem(id="1", title=title, type=kind, url="https://x", **kwargs)
 
 
-def result(key, title="Dune", date="2021-09-15", votes=10_000, **kwargs):
+def result(key, title="Dune", date="2021-09-15", votes=10_000, on=(), **details):
+    """A title on TMDB. What only its own page tells is in details."""
     return {
         "id": key,
         "title": title,
         "release_date": date,
         "vote_count": votes,
-    } | kwargs
+        "on": on,
+        "details": details,
+    }
 
 
 # --- Matching ----------------------------------------------------------------
+
+OLD = {"date": "1984-12-14", "votes": 3000}
 
 
 @pytest.mark.parametrize(
@@ -51,31 +56,91 @@ def result(key, title="Dune", date="2021-09-15", votes=10_000, **kwargs):
         (item(), [result(1)], 1),
         (item(), [], None),
         (item(), [result(1, "Dune: Part Two")], None),
-        # Two well-known films: only the year can tell
-        (item(), [result(1), result(2, date="1984-12-14", votes=3000)], None),
+        # Two well-known films: the year can tell, or the service
+        (item(), [result(1), result(2, **OLD)], None),
         (item(year=1984), [result(1), result(2, date="1984-12-14", votes=9)], 2),
+        (item(), [result(1), result(2, on=["Netflix"], **OLD)], 2),
+        (item(), [result(1), result(2, on=["Netflix Standard with Ads"], **OLD)], 2),
+        (item(), [result(1), result(2, on=["Netflix Kids Channel"], **OLD)], None),
+        (item(), [result(1), result(2, on=["Netflixable"], **OLD)], None),
+        (item(), [result(1, on=["Netflix"]), result(2, on=["Netflix"], **OLD)], None),
         (item(year=2020), [result(1)], 1),
+        (item(year=2020), [result(1, votes=1)], 1),
         (item(year=1999), [result(1)], None),
+        # Hardly known and not on the service: just the same name
+        (item(), [result(1, votes=99)], None),
+        (item(), [result(1, votes=99, on=["Netflix"])], 1),
         # An old film that nobody knows doesn't count, a new one does
         (item(), [result(1), result(2, date="1950-01-01", votes=3)], 1),
         (item(), [result(1), result(2, date="", votes=0)], 1),
-        (item(), [result(1), result(2, date="2026-12-01", votes=3)], None),
+        (item(), [result(1), result(2, date="2199-12-01", votes=3)], None),
         # The year of a series may be that of its newest season
         (item(kind="show", year=2025), [result(1)], 1),
-        # The title can be the original one
+        # The title can be the original one, a translation or another spelling
         (item("Shōgun"), [result(1, "Shogun")], 1),
-        (
-            item("La casa de papel"),
-            [result(1, "X", original_name="La Casa de Papel")],
-            1,
-        ),
         (item("Law & Order"), [result(1, "Law and Order")], 1),
         (item("Ocean's Eleven"), [result(1, "Ocean\u2019s Eleven")], 1),
+        (
+            item("Fast & Furious 9"),
+            [
+                result(3, "Fast X"),
+                result(
+                    1,
+                    "F9",
+                    alternative_titles={"titles": [{"title": "Fast & Furious 9"}]},
+                ),
+            ],
+            1,
+        ),
+        (
+            item("Park en Recreatie - Seizoen 1", "show"),
+            [
+                result(
+                    1,
+                    "Parks and Recreation",
+                    translations={
+                        "translations": [
+                            {"data": {"name": ""}},
+                            {"data": {"name": "Park en Recreatie"}},
+                        ]
+                    },
+                )
+            ],
+            1,
+        ),
         (item("!!!"), [result(1, "???")], None),
     ],
 )
-def test_pick_match(wanted, results, expected):
-    assert imdb.pick_match(wanted, results, 2026) == expected
+async def test_match(hass, sites, wanted, results, expected):
+    query = imdb.search_title(wanted)
+    sites.searches = {query: results}
+    sites.ids = {each["id"]: f"tt000000{each['id']}" for each in results}
+    tmdb = imdb.Tmdb(imdb.async_get_clientsession(hass), KEY, "en-NL", "NL")
+    found = await tmdb.async_find(wanted, ("Netflix",))
+    assert found == (f"tt000000{expected}" if expected else None)
+
+
+async def test_match_without_country(hass, sites):
+    """Without a country, nothing is held against a title that isn't known."""
+    sites.searches = {"Dune": [result(1, votes=5, on=["Netflix"])]}
+    sites.ids = {1: "tt0000001"}
+    session = imdb.async_get_clientsession(hass)
+    assert await imdb.Tmdb(session, KEY).async_find(item(), ("Netflix",))
+
+
+@pytest.mark.parametrize(
+    ("title", "kind", "expected"),
+    [
+        ("Butterfly - seizoen 1", "show", "Butterfly"),
+        ("The List \u2013 Season 12", "show", "The List"),
+        ("Butterfly - seizoen 1", "movie", "Butterfly - seizoen 1"),
+        ("Terrace House: Tokyo 2019", "show", "Terrace House: Tokyo 2019"),
+        ("Class of - Berlin 1929", "show", "Class of - Berlin 1929"),
+        ("Hawaii Five-0", "show", "Hawaii Five-0"),
+    ],
+)
+def test_search_title(title, kind, expected):
+    assert imdb.search_title(item(title, kind)) == expected
 
 
 def test_release_year():
@@ -207,8 +272,23 @@ class FakeSites:
             return reply(self.tmdb_status, {})
         if "/search/" in url.path:
             return reply(200, {"results": self.searches.get(url.query["query"], [])})
-        if url.path.endswith("/external_ids"):
-            return reply(200, {"imdb_id": self.ids[int(url.path.split("/")[-2])]})
+        if url.path.split("/")[-1].isdecimal():
+            key = int(url.path.split("/")[-1])
+            [title] = [
+                each
+                for results in self.searches.values()
+                for each in results
+                if each != "?" and each["id"] == key
+            ]
+            offers = [{"provider_name": name} for name in title["on"]]
+            return reply(
+                200,
+                {
+                    "external_ids": {"imdb_id": self.ids[key]},
+                    "watch/providers": {"results": {"NL": {"flatrate": offers}}},
+                    **title["details"],
+                },
+            )
         return reply(200, {})
 
 
@@ -403,3 +483,30 @@ def test_every_service_has_texts_and_properties():
         for kind, name in provider.wikidata_properties.items():
             assert kind in ("movie", "show")
             assert re.fullmatch(r"P\d+", name)
+
+
+async def test_matches_are_kept_and_renewed(hass, entry, sites, hass_storage):
+    """A restart keeps the matches, new rules start over."""
+    old = {"movie:later:": {"id": "tt0000011", "checked": time.time()}}
+    stored = {"version": 1, "key": "watch_hub.imdb"}
+    hass_storage["watch_hub.imdb"] = stored | {
+        "data": {"rules": imdb.RULES, "matches": old}
+    }
+    ratings = await add_ratings(hass)
+    assert found(entry)["Later"][0] == "tt0000011"
+    assert not sites.calls("query=Later")
+
+    await hass.config_entries.async_unload(ratings.entry_id)
+    # The first version had no rules
+    hass_storage["watch_hub.imdb"] = stored | {"data": old}
+    await hass.config_entries.async_setup(ratings.entry_id)
+    await settle(hass)
+    assert found(entry)["Later"][0] == "tt0000010"
+
+
+async def test_strange_answer(hass, entry, sites):
+    """One title that can't be read doesn't stop the others."""
+    sites.searches["Later"] = ["?"]
+    await add_ratings(hass)
+    assert found(entry)["Later"][0] is None
+    assert found(entry)["A Film"][0] == "tt0000011"
