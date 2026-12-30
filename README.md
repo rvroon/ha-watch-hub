@@ -61,6 +61,39 @@ When Netflix ends the session, Home Assistant asks for new cookies.
 If a list is wrong or empty, download the diagnostics of the Netflix entry. They
 show which rows Watch Hub found on your home page.
 
+## SkyShowtime
+
+SkyShowtime has no public API. Watch Hub reads your lists with a session from
+your browser, signs its requests the way the SkyShowtime app does, with a key
+that is built into that app, and reads Continue Watching and your watchlist every
+30 minutes. That probably goes against SkyShowtime's terms of use.
+
+Signing in with an e-mail and password isn't used, because SkyShowtime answers an
+automated sign-in with a captcha. Copying a browser session gets past that, the
+same way the Netflix and Apple TV services here work.
+
+**This is fragile and the key may be withdrawn.** The signing key is the same for
+every install of the app, not a secret of yours, but it is reverse-engineered: it
+sits in [`providers/skyshowtime_signature.py`](custom_components/watch_hub/providers/skyshowtime_signature.py),
+so anyone reading this public repository can see it. SkyShowtime can change the
+key or the website at any time, and then SkyShowtime stops working here until the
+new key is found. See [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
+
+The setup screen explains how to copy the cookies and asks for the country your
+account belongs to, then lets you choose a profile. Use a private browser window
+and close it without signing out, because signing out ends the session. To add a
+second profile, add Watch Hub again.
+
+**Treat the cookies like a password.** You enter them in Home Assistant, which
+stores them unencrypted in its own configuration (`.storage`) and in its backups.
+They are never part of this repository, and Watch Hub keeps them and the token out
+of logs, sensors, diagnostics and the card. When the session expires, Home
+Assistant asks for the cookies again.
+
+A note on the watchlist: SkyShowtime doesn't mark which titles you've finished,
+so a series you fully watched stays on the list until you remove it in the
+SkyShowtime app. Watch Hub can't filter those out.
+
 ## Card
 
 ```yaml

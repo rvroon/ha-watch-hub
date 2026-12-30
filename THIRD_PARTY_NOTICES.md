@@ -1,5 +1,17 @@
 # Third-party notices
 
+## SkyShowtime
+
+How SkyShowtime's website signs its requests, which endpoints it reads the lists
+from, and the client id and signing key its apps carry, were learned from the
+Kodi add-on [plugin.video.skyott](https://github.com/Paco8/plugin.video.skyott)
+(GPL-2.0-or-later / LGPL-2.1-or-later). Only those facts are used; none of its
+code is copied, so this project stays under its own MIT license. The signing key
+is the same for every install of the SkyShowtime app and is not a secret of the
+user's.
+
+## Netflix
+
 The Netflix reader is based on the Kodi add-on
 [plugin.video.netflix](https://github.com/CastagnaIT/plugin.video.netflix) and its
 pull request 1803. `providers/netflix_queries.py` holds values taken from it.
