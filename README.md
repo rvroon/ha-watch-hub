@@ -7,6 +7,7 @@ watch, with the service each title is on.
 | --- | --- | --- | --- |
 | Apple TV | Yes | Yes | With a cookie of a browser session |
 | Netflix | Yes | Yes (My List) | With the cookies of a browser session |
+| Prime Video | Yes | Yes | With the cookies of a browser session |
 | SkyShowtime | Yes | Yes | With the cookies of a browser session |
 | HBO Max | Yes | Yes (My List) | By linking Home Assistant as a device |
 | Plex | Yes | Yes | Through Home Assistant's Plex integration |
@@ -62,6 +63,33 @@ When Netflix ends the session, Home Assistant asks for new cookies.
 
 If a list is wrong or empty, download the diagnostics of the Netflix entry. They
 show which rows Watch Hub found on your home page.
+
+## Prime Video
+
+Amazon has no public API for your lists. Watch Hub loads the Prime Video website
+with a session from your browser, identifies itself as Chrome and reads the two
+lists every 30 minutes. That probably goes against Amazon's terms of use, and it
+can stop working whenever Amazon changes its website.
+
+This works for accounts that watch at primevideo.com. Accounts that watch at an
+Amazon shop, such as amazon.com or amazon.de, aren't supported.
+
+The setup screen explains how to copy the cookies. Use a private browser window
+for it and close that window without signing out, because signing out ends the
+session. To add a second profile, add Watch Hub again with a new private window.
+A profile that is locked with a PIN can't be read. When the session is on another
+profile than the one you chose, Watch Hub switches it back.
+
+Prime Video tells which season you're watching but not which episode, and lists a
+series on the watchlist by season.
+
+**Treat the cookies like a password.** They give access to your Amazon session,
+and are stored in the same way as the Netflix cookies above. To revoke them,
+sign out of all devices in your Amazon account. When Amazon ends the session,
+Home Assistant asks for new cookies.
+
+If a list is wrong or empty, download the diagnostics of the Prime Video entry.
+They count the rows and titles Watch Hub found, without naming them.
 
 ## SkyShowtime
 
@@ -141,7 +169,7 @@ the top filter the lists.
 
 Each service has a **Continue watching** and a **Watchlist** sensor. The state is
 the number of titles, and the `titles` attribute holds the first 10. The lists
-refresh every 15 minutes, or 30 for Apple TV and Netflix; use the `homeassistant.update_entity` action on one of
+refresh every 15 minutes, or 30 for every service except Plex; use the `homeassistant.update_entity` action on one of
 the sensors to refresh sooner.
 
 Everyone who can sign in to your Home Assistant can see the lists.

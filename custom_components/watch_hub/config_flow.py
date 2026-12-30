@@ -28,7 +28,7 @@ from .const import (
     CONF_SERVICE,
     DOMAIN,
 )
-from .providers import apple_tv
+from .providers import apple_tv, prime_video
 from .providers import max as max_provider
 from .providers.apple_tv import AppleTvProvider
 from .providers.base import ProviderAuthError, ProviderError
@@ -41,6 +41,8 @@ from .providers.netflix import (
     parse_cookies,
 )
 from .providers.plex import PlexProvider
+from .providers.prime_video import PrimeVideoProvider
+from .providers.prime_video import Profile as PrimeProfile
 from .providers.skyshowtime import Profile as SkyProfile
 from .providers.skyshowtime import SkyShowtimeProvider
 from .providers.skyshowtime import create_session as create_sky_session
@@ -90,6 +92,9 @@ class WatchHubConfigFlow(ConfigFlow, domain=DOMAIN):
         self._sky_cookies: dict[str, str] = {}
         self._sky_profiles: list[SkyProfile] = []
         self._sky_default = ""
+        self._prime_cookies: dict[str, str] = {}
+        self._prime_profiles: list[PrimeProfile] = []
+        self._prime_default = ""
         self._max_device_id = ""
         self._max_guest = ""
         self._max_code = ""
@@ -104,7 +109,14 @@ class WatchHubConfigFlow(ConfigFlow, domain=DOMAIN):
         """Choose a service."""
         return self.async_show_menu(
             step_id="user",
-            menu_options=["apple_tv", "netflix", "skyshowtime", "hbo_max", "plex"],
+            menu_options=[
+                "apple_tv",
+                "netflix",
+                "prime_video",
+                "skyshowtime",
+                "hbo_max",
+                "plex",
+            ],
         )
 
     # Apple TV
@@ -365,6 +377,103 @@ class WatchHubConfigFlow(ConfigFlow, domain=DOMAIN):
             description_placeholders={"name": entry.title},
         )
 
+    # Prime Video
+
+    async def _async_read_prime_video(self, text: str) -> str | None:
+        """Try the cookies. Return the key of an error."""
+        try:
+            cookies = prime_video.parse_cookies(text)
+        except ValueError:
+            return "prime_video_missing_cookies"
+        session = prime_video.create_session(self.hass, cookies)
+        provider = PrimeVideoProvider(
+            session, cookies, None, self.hass.async_add_executor_job
+        )
+        try:
+            (
+                self._prime_profiles,
+                self._prime_default,
+            ) = await provider.async_get_profiles()
+        except ProviderAuthError:
+            return "prime_video_invalid_auth"
+        except ProviderError as err:
+            _LOGGER.warning("Prime Video could not be added: %s", err)
+            return "prime_video_cannot_connect"
+        finally:
+            session.detach()
+        # Amazon may have renewed them during the test
+        renewed = provider.renewed_credentials()
+        self._prime_cookies = renewed[CONF_COOKIES] if renewed else cookies
+        return None
+
+    async def async_step_prime_video(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Ask for the cookies of a Prime Video session."""
+        errors: dict[str, str] = {}
+        if user_input is not None:
+            error = await self._async_read_prime_video(user_input[CONF_COOKIES])
+            if not error:
+                return await self.async_step_prime_video_profile()
+            errors["base"] = error
+        return self.async_show_form(
+            step_id="prime_video", data_schema=COOKIES_SCHEMA, errors=errors
+        )
+
+    async def async_step_prime_video_profile(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Choose whose lists to read."""
+        names = {profile.id: profile.name for profile in self._prime_profiles}
+        if user_input is not None:
+            profile_id = user_input[CONF_PROFILE_ID]
+            await self.async_set_unique_id(f"{PrimeVideoProvider.key}_{profile_id}")
+            self._abort_if_unique_id_configured()
+            return self.async_create_entry(
+                title=f"{PrimeVideoProvider.name} ({names[profile_id]})",
+                data={
+                    CONF_SERVICE: PrimeVideoProvider.key,
+                    CONF_COOKIES: self._prime_cookies,
+                    CONF_PROFILE_ID: profile_id,
+                },
+            )
+        default = self._prime_default if self._prime_default in names else None
+        return self.async_show_form(
+            step_id="prime_video_profile",
+            data_schema=vol.Schema(
+                {
+                    vol.Required(
+                        CONF_PROFILE_ID, default=default or next(iter(names))
+                    ): _select(names)
+                }
+            ),
+        )
+
+    async def async_step_prime_video_reauth(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Ask for the cookies again after Amazon ended the session."""
+        entry = self._get_reauth_entry()
+        errors: dict[str, str] = {}
+        if user_input is not None:
+            error = await self._async_read_prime_video(user_input[CONF_COOKIES])
+            if error:
+                errors["base"] = error
+            elif entry.data[CONF_PROFILE_ID] not in {
+                p.id for p in self._prime_profiles
+            }:
+                errors["base"] = "wrong_account"
+            else:
+                return self.async_update_reload_and_abort(
+                    entry, data_updates={CONF_COOKIES: self._prime_cookies}
+                )
+        return self.async_show_form(
+            step_id="prime_video_reauth",
+            data_schema=COOKIES_SCHEMA,
+            errors=errors,
+            description_placeholders={"name": entry.title},
+        )
+
     # HBO Max
 
     async def _async_start_max_link(self) -> str | None:
@@ -498,6 +607,8 @@ class WatchHubConfigFlow(ConfigFlow, domain=DOMAIN):
             return await self.async_step_apple_tv_reauth()
         if entry_data[CONF_SERVICE] == SkyShowtimeProvider.key:
             return await self.async_step_skyshowtime_reauth()
+        if entry_data[CONF_SERVICE] == PrimeVideoProvider.key:
+            return await self.async_step_prime_video_reauth()
         if entry_data[CONF_SERVICE] == MaxProvider.key:
             return await self.async_step_hbo_max_reauth()
         return await self.async_step_reauth_confirm()
