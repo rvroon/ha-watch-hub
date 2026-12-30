@@ -22,6 +22,7 @@ const ICONS = {
   plex: "phu:plex",
   prime_video: "phu:prime-video",
   skyshowtime: "phu:sky-showtime",
+  videoland: "phu:videoland",
 };
 
 const iconsInstalled = () => Boolean(window.customIcons?.phu || window.customIconsets?.phu);

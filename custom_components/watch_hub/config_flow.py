@@ -29,7 +29,7 @@ from .const import (
     CONF_SERVICE,
     DOMAIN,
 )
-from .providers import apple_tv, prime_video
+from .providers import apple_tv, prime_video, videoland
 from .providers import max as max_provider
 from .providers.apple_tv import AppleTvProvider
 from .providers.base import ProviderAuthError, ProviderError
@@ -48,6 +48,8 @@ from .providers.skyshowtime import Profile as SkyProfile
 from .providers.skyshowtime import SkyShowtimeProvider
 from .providers.skyshowtime import create_session as create_sky_session
 from .providers.skyshowtime import parse_cookies as parse_sky_cookies
+from .providers.videoland import Profile as VideolandProfile
+from .providers.videoland import VideolandProvider
 from .tmdb import NAME as TMDB_NAME
 from .tmdb import SERVICE as TMDB_SERVICE
 from .tmdb import InvalidKeyError, LookupFailed, Tmdb
@@ -109,6 +111,9 @@ class WatchHubConfigFlow(ConfigFlow, domain=DOMAIN):
         self._prime_cookies: dict[str, str] = {}
         self._prime_profiles: list[PrimeProfile] = []
         self._prime_default = ""
+        self._videoland_cookies: dict[str, str] = {}
+        self._videoland_profiles: list[VideolandProfile] = []
+        self._videoland_device_id = videoland.create_device_id()
         self._max_device_id = ""
         self._max_guest = ""
         self._max_code = ""
@@ -129,6 +134,7 @@ class WatchHubConfigFlow(ConfigFlow, domain=DOMAIN):
                 "prime_video",
                 "skyshowtime",
                 "hbo_max",
+                "videoland",
                 "plex",
                 "tmdb",
             ],
@@ -614,6 +620,100 @@ class WatchHubConfigFlow(ConfigFlow, domain=DOMAIN):
             },
         )
 
+    # Videoland
+
+    async def _async_read_videoland(self, text: str, device_id: str) -> str | None:
+        """Try the cookies. Return the key of an error."""
+        try:
+            cookies = videoland.parse_cookies(text)
+        except ValueError:
+            return "videoland_missing_cookies"
+        session = videoland.create_session(self.hass)
+        provider = VideolandProvider(session, cookies, device_id, None)
+        try:
+            self._videoland_profiles = await provider.async_get_profiles()
+        except ProviderAuthError:
+            return "videoland_invalid_auth"
+        except ProviderError as err:
+            _LOGGER.warning("Videoland could not be added: %s", err)
+            return "videoland_cannot_connect"
+        finally:
+            session.detach()
+        self._videoland_cookies = cookies
+        return None
+
+    async def async_step_videoland(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Ask for the cookies of a Videoland session."""
+        errors: dict[str, str] = {}
+        if user_input is not None:
+            error = await self._async_read_videoland(
+                user_input[CONF_COOKIES], self._videoland_device_id
+            )
+            if not error:
+                return await self.async_step_videoland_profile()
+            errors["base"] = error
+        return self.async_show_form(
+            step_id="videoland", data_schema=COOKIES_SCHEMA, errors=errors
+        )
+
+    async def async_step_videoland_profile(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Choose whose lists to read."""
+        names = {profile.id: profile.name for profile in self._videoland_profiles}
+        if user_input is not None:
+            profile_id = user_input[CONF_PROFILE_ID]
+            await self.async_set_unique_id(f"{VideolandProvider.key}_{profile_id}")
+            self._abort_if_unique_id_configured()
+            return self.async_create_entry(
+                title=f"{VideolandProvider.name} ({names[profile_id]})",
+                data={
+                    CONF_SERVICE: VideolandProvider.key,
+                    CONF_COOKIES: self._videoland_cookies,
+                    CONF_DEVICE_ID: self._videoland_device_id,
+                    CONF_PROFILE_ID: profile_id,
+                },
+            )
+        return self.async_show_form(
+            step_id="videoland_profile",
+            data_schema=vol.Schema(
+                {
+                    vol.Required(CONF_PROFILE_ID, default=next(iter(names))): _select(
+                        names
+                    )
+                }
+            ),
+        )
+
+    async def async_step_videoland_reauth(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Ask for the cookies again after Videoland ended the session."""
+        entry = self._get_reauth_entry()
+        errors: dict[str, str] = {}
+        if user_input is not None:
+            error = await self._async_read_videoland(
+                user_input[CONF_COOKIES], entry.data[CONF_DEVICE_ID]
+            )
+            if error:
+                errors["base"] = error
+            elif entry.data[CONF_PROFILE_ID] not in {
+                p.id for p in self._videoland_profiles
+            }:
+                errors["base"] = "wrong_account"
+            else:
+                return self.async_update_reload_and_abort(
+                    entry, data_updates={CONF_COOKIES: self._videoland_cookies}
+                )
+        return self.async_show_form(
+            step_id="videoland_reauth",
+            data_schema=COOKIES_SCHEMA,
+            errors=errors,
+            description_placeholders={"name": entry.title},
+        )
+
     async def async_step_reauth(
         self, entry_data: Mapping[str, Any]
     ) -> ConfigFlowResult:
@@ -626,6 +726,8 @@ class WatchHubConfigFlow(ConfigFlow, domain=DOMAIN):
             return await self.async_step_prime_video_reauth()
         if entry_data[CONF_SERVICE] == MaxProvider.key:
             return await self.async_step_hbo_max_reauth()
+        if entry_data[CONF_SERVICE] == VideolandProvider.key:
+            return await self.async_step_videoland_reauth()
         if entry_data[CONF_SERVICE] == TMDB_SERVICE:
             return await self.async_step_tmdb_reauth()
         return await self.async_step_reauth_confirm()
