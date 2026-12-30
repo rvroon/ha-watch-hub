@@ -37,6 +37,9 @@ a password; it is stored in the same way as the Netflix cookies below. Choose
 the country of your Apple Account. When Apple ends the session, Home Assistant
 asks for a new token.
 
+Continue watching leaves out series that are at 0% of the first episode of the first
+season.
+
 If a list is wrong, download the diagnostics of the Apple TV entry. They count the
 titles by Apple's reason to show them, without naming them.
 
