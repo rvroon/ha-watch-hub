@@ -184,6 +184,7 @@ many titles have a year, were found and have a rating, without naming them.
 type: custom:watch-hub-card
 title: Watch Hub
 show: both # or continue_watching, watchlist
+service_icons: false # show services as icons instead of names
 sort_by_rating: false # start with the best rated titles of the watchlist
 max_items: 30 # per list, leave out to show everything
 ```
@@ -191,6 +192,12 @@ max_items: 30 # per list, leave out to show everything
 Select a title to open it at its service. With more than one service, buttons at
 the top filter the lists. With [IMDb ratings](#imdb-ratings), select a rating to open
 the title on IMDb, or **Best rated first** to sort the watchlist.
+
+With only `continue_watching`, the titles show as posters, like the watchlist.
+
+`service_icons` uses the icons of
+[custom-brand-icons](https://github.com/elax46/custom-brand-icons), which you install
+separately. Without them the card shows the names.
 
 ## Sensors
 
@@ -208,7 +215,8 @@ Everyone who can sign in to your Home Assistant can see the lists.
 2. Add it to `PROVIDERS` in `providers/__init__.py`.
 3. Give it a step in `config_flow.py`, with its texts in `translations/en.json`.
 
-The sensors and the card need no changes. To help find the titles on IMDb, set `year`
+The sensors need no changes. For an icon on the card, add one to `ICONS` in
+`www/watch-hub-card.js`; without it the card shows the name. To help find the titles on IMDb, set `year`
 and, when Wikidata has a property for the service, `catalog_id` and
 `wikidata_properties`. Set `tmdb_names` to what TMDB calls the service.
 
