@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+from collections.abc import Iterator
 from typing import Any, override
 
 from homeassistant.config_entries import ConfigEntry
@@ -14,7 +15,7 @@ from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, Upda
 from .const import CONF_SERVICE, DOMAIN, SIGNAL_UPDATED
 from .imdb import DATA_IMDB
 from .providers import create_provider
-from .providers.base import ProviderAuthError, ProviderError, WatchData
+from .providers.base import ProviderAuthError, ProviderError, WatchData, WatchItem
 from .seen import DATA_SEEN
 from .tmdb import SERVICE, InvalidKeyError
 
@@ -70,6 +71,12 @@ class WatchHubCoordinator(DataUpdateCoordinator[WatchData]):
 
     def _to_show(self) -> WatchData:
         return self.seen.apply(self.config_entry.entry_id, self._with_ratings())
+
+    def items(self) -> Iterator[tuple[WatchItem, bool]]:
+        """Return every title on the lists, and whether it is being watched."""
+        data = self.data or WatchData()
+        yield from ((item, True) for item in data.continue_watching)
+        yield from ((item, False) for item in (*data.watchlist, *data.seen))
 
     @callback
     def async_set_seen(self, item_id: str, seen: bool) -> None:
@@ -128,14 +135,21 @@ class WatchHubCoordinator(DataUpdateCoordinator[WatchData]):
     def as_dict(self) -> dict[str, Any]:
         """Return what the card shows. After a failure, that is the last good data."""
         data = self.data or WatchData()
+
+        def as_dicts(items: list[WatchItem]) -> list[dict[str, Any]]:
+            return [
+                {**item.as_dict(), "opens_on_tv": bool(self.provider.tv_url(item))}
+                for item in items
+            ]
+
         return {
             "entry_id": self.config_entry.entry_id,
             "service": self.provider.key,
             "name": self.config_entry.title,
             "available": self.last_update_success,
-            "continue_watching": [item.as_dict() for item in data.continue_watching],
-            "watchlist": [item.as_dict() for item in data.watchlist],
-            "seen": [item.as_dict() for item in data.seen],
+            "continue_watching": as_dicts(data.continue_watching),
+            "watchlist": as_dicts(data.watchlist),
+            "seen": as_dicts(data.seen),
         }
 
 

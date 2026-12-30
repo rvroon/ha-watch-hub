@@ -23,7 +23,7 @@ from collections import Counter
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from datetime import timedelta
-from typing import Any, ClassVar
+from typing import Any, ClassVar, override
 from urllib.parse import urlencode, urlsplit
 
 import aiohttp
@@ -244,6 +244,22 @@ class SkyShowtimeProvider(Provider):
             raise ProviderError("SkyShowtime returned no profiles")
         default = next((p for p in profiles if p.is_adult), profiles[0])
         return [Profile(p.id, p.name) for p in profiles], default.id
+
+    @override
+    def tv_url(self, item: WatchItem) -> str | None:
+        """Return a link of the apps, as those of the website open the home screen.
+
+        The format is that of Peacock, which has the same apps.
+        """
+        path, _, last = item.url.removeprefix(f"{BASE_URL}/").rpartition("/")
+        if not path.startswith("watch/asset/") or not last:
+            return None
+        if item.type == "movie" or "/episodes/" in path:
+            data = {"pvid": last, "type": "PROGRAMME", "action": "PLAY"}
+        else:
+            data = {"providerSeriesId": last, "type": "SERIES", "action": "PDP"}
+        compact = json.dumps(data, separators=(",", ":"))
+        return f"{BASE_URL}/deeplink?{urlencode({'deeplinkData': compact})}"
 
     async def async_fetch(self) -> WatchData:
         """Read Continue Watching and the watchlist."""

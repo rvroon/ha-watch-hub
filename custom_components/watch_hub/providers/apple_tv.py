@@ -15,7 +15,7 @@ from collections import Counter
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
 from datetime import timedelta
-from typing import Any, ClassVar
+from typing import Any, ClassVar, override
 from urllib.parse import quote, unquote
 
 import aiohttp
@@ -246,6 +246,8 @@ class AppleTvProvider(Provider):
     key = "apple_tv"
     name = "Apple TV"
     tmdb_names: ClassVar = ("Apple TV", "Apple TV Plus")
+    tv_app = "TV"
+    tv_select = True
     wikidata_properties: ClassVar = {"movie": "P9586", "show": "P9751"}
     # A private website: keep the number of visits low
     update_interval = timedelta(minutes=30)
@@ -267,6 +269,11 @@ class AppleTvProvider(Provider):
     async def async_check(self) -> None:
         """Raise an error when the lists can't be read with this token."""
         await self._sign_in()
+
+    @override
+    def tv_url(self, item: WatchItem) -> str | None:
+        """Return the link of a title, which the app opens as it is."""
+        return item.url
 
     async def async_fetch(self) -> WatchData:
         """Read Continue Watching and the watchlist."""

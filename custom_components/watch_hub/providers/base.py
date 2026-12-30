@@ -77,6 +77,11 @@ class Provider(ABC):
     wikidata_properties: ClassVar[dict[str, str]] = {}
     # What TMDB calls the service, to tell titles with the same name apart
     tmdb_names: ClassVar[tuple[str, ...]] = ()
+    # The app on an Apple TV box, when it isn't called the same as the service
+    tv_app: ClassVar[str | None] = None
+    # Whether the page it opens starts to play with a press on select. Leave it off
+    # for apps that may ask who is watching, or the press picks a profile.
+    tv_select: ClassVar[bool] = False
 
     @abstractmethod
     async def async_fetch(self) -> WatchData:
@@ -88,6 +93,13 @@ class Provider(ABC):
 
     def renewed_credentials(self) -> dict[str, Any] | None:
         """Return config entry data to store when the service renewed the sign-in."""
+        return None
+
+    def tv_url(self, item: WatchItem) -> str | None:
+        """Return the link that opens a title in the app on an Apple TV box.
+
+        Without one, Watch Hub only opens the app.
+        """
         return None
 
     def diagnostics(self) -> dict[str, Any]:

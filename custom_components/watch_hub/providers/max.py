@@ -20,7 +20,7 @@ from collections import Counter
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from datetime import timedelta
-from typing import Any, ClassVar
+from typing import Any, ClassVar, override
 from urllib.parse import urlencode, urlsplit
 
 import aiohttp
@@ -491,6 +491,11 @@ class MaxProvider(Provider):
             raise ProviderError("Max returned no profiles")
         default = next((p for p in profiles if p.id == selected), profiles[0])
         return profiles, default.id
+
+    @override
+    def tv_url(self, item: WatchItem) -> str | None:
+        """Return the link of a title, which is the series for an episode."""
+        return item.url if item.url != PLAY_URL else None
 
     async def async_fetch(self) -> WatchData:
         """Read Continue Watching and the watchlist of the chosen profile."""
