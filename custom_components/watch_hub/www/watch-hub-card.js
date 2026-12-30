@@ -5,6 +5,18 @@ const SECTIONS = [
   { key: "watchlist", label: "Watchlist", empty: "Nothing saved to watch." },
 ];
 
+/* Icons of the custom-brand-icons package, by service. */
+const ICONS = {
+  apple_tv: "phu:apple-tv",
+  hbo_max: "phu:hbo-max",
+  netflix: "phu:netflix",
+  plex: "phu:plex",
+  prime_video: "phu:prime-video",
+  skyshowtime: "phu:sky-showtime",
+};
+
+const iconsInstalled = () => Boolean(window.customIcons?.phu || window.customIconsets?.phu);
+
 const SIGNED_FOR_SECONDS = 24 * 60 * 60;
 
 const STYLE = `
@@ -19,6 +31,8 @@ const STYLE = `
            color: var(--primary-text-color); cursor: pointer; }
   button[aria-pressed="true"] { background: var(--primary-color); border-color: var(--primary-color);
            color: var(--text-primary-color, #fff); }
+  button.icon { display: grid; place-items: center; min-width: 44px; padding: 0 6px;
+                --mdc-icon-size: 30px; }
   h3 { margin: 20px 0 10px; font-size: 16px; font-weight: 500; color: var(--primary-text-color); }
   h3 span { color: var(--secondary-text-color); font-weight: 400; margin-inline-start: 4px; }
   p { margin: 0; color: var(--secondary-text-color); }
@@ -42,6 +56,9 @@ const STYLE = `
   a.rating { position: absolute; top: 6px; inset-inline-end: 6px; padding: 3px 7px; border-radius: 6px;
              background: rgba(0, 0, 0, 0.75); color: #fff; font-size: 12px; font-weight: 500;
              line-height: 1.4; }
+  .service { position: absolute; top: 6px; inset-inline-start: 6px; display: grid; padding: 0 4px;
+             border-radius: 6px; background: rgba(0, 0, 0, 0.75); color: #fff; --mdc-icon-size: 23px; }
+  .service ha-icon { display: block; height: 23px; }
   .rating span { color: #f5c518; }
   .heading { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between;
              gap: 4px 12px; margin: 20px 0 10px; }
@@ -103,6 +120,7 @@ class WatchHubCard extends HTMLElement {
             },
           },
         },
+        { name: "service_icons", selector: { boolean: {} } },
         { name: "sort_by_rating", selector: { boolean: {} } },
         { name: "max_items", selector: { number: { min: 1, max: 500, mode: "box" } } },
       ],
@@ -110,6 +128,7 @@ class WatchHubCard extends HTMLElement {
         ({
           title: "Title",
           show: "Show",
+          service_icons: "Show services as icons (needs custom-brand-icons)",
           sort_by_rating: "Sort the watchlist by IMDb rating",
           max_items: "Titles per list",
         })[name],
@@ -132,6 +151,7 @@ class WatchHubCard extends HTMLElement {
     this._config = { title: "Watch Hub", show: "both", ...config };
     this._byRating = Boolean(config.sort_by_rating);
     this._render();
+    if (config.service_icons) this._awaitIcons();
   }
 
   set hass(hass) {
@@ -154,6 +174,23 @@ class WatchHubCard extends HTMLElement {
 
   getGridOptions() {
     return { columns: 12, min_columns: 6 };
+  }
+
+  /* The icons can load later than this card. Until then it shows the names. */
+  async _awaitIcons() {
+    if (iconsInstalled() || this._awaitingIcons) return;
+    this._awaitingIcons = true;
+    for (let i = 0; i < 40 && !iconsInstalled(); i += 1) {
+      await new Promise((resolve) => setTimeout(resolve, 500));
+    }
+    this._awaitingIcons = false;
+    if (iconsInstalled()) this._render();
+  }
+
+  /* Without an icon, the caller shows the name of the service. */
+  _icon(service) {
+    const icon = this._config.service_icons && iconsInstalled() && ICONS[service];
+    return icon ? el("ha-icon", { icon, ariaHidden: "true" }) : null;
   }
 
   _subscribe() {
@@ -198,8 +235,7 @@ class WatchHubCard extends HTMLElement {
     }
   }
 
-  _tile(item, section, showService) {
-    const landscape = section === "continue_watching";
+  _tile(item, { watching, landscape, showService }) {
     const art = el("div", { className: "art" });
     art.append(el("div", { className: "fallback", textContent: item.title, ariaHidden: "true" }));
     const source = landscape ? item.image || item.poster : item.poster || item.image;
@@ -209,14 +245,19 @@ class WatchHubCard extends HTMLElement {
       art.append(img);
       this._setImage(img, source);
     }
-    if (landscape && item.progress != null) {
+    if (watching && item.progress != null) {
       const fill = el("i");
       fill.style.width = `${item.progress}%`;
       art.append(el("div", { className: "bar" }, fill));
     }
+    const icon = showService && this._icon(item.service.service);
+    if (icon) {
+      const { name } = item.service;
+      art.append(el("div", { className: "service", role: "img", ariaLabel: name, title: name }, icon));
+    }
     const details = [
-      [showService && item.service, landscape && timeLeft(item.minutes_left)],
-      [landscape && item.episode],
+      [showService && !icon && item.service.name, watching && timeLeft(item.minutes_left)],
+      [watching && item.episode],
     ]
       .map((parts) => parts.filter(Boolean).join(" · "))
       .filter(Boolean);
@@ -233,7 +274,7 @@ class WatchHubCard extends HTMLElement {
   _section({ key, label, empty }, services, showService) {
     // Take turns, so one service with a long list doesn't push out the others
     const lists = services.map((service) =>
-      service[key].map((item) => ({ ...item, service: service.name })),
+      service[key].map((item) => ({ ...item, service })),
     );
     const items = [];
     for (let i = 0; i < Math.max(0, ...lists.map((list) => list.length)); i += 1) {
@@ -243,6 +284,9 @@ class WatchHubCard extends HTMLElement {
     if (sortable && this._byRating) {
       items.sort((a, b) => (b.imdb_rating ?? -1) - (a.imdb_rating ?? -1));
     }
+    const watching = key === "continue_watching";
+    // Above the watchlist it is a single line, on its own it fills the card
+    const landscape = watching && this._config.show === "both";
     const shown = items.slice(0, this._config.max_items || undefined);
     const heading = el("h3", { textContent: label });
     heading.append(el("span", { textContent: String(items.length) }));
@@ -263,8 +307,8 @@ class WatchHubCard extends HTMLElement {
       shown.length
         ? el(
             "div",
-            { className: key === "continue_watching" ? "row" : "grid" },
-            ...shown.map((item) => this._tile(item, key, showService)),
+            { className: landscape ? "row" : "grid" },
+            ...shown.map((item) => this._tile(item, { watching, landscape, showService })),
           )
         : el("p", { textContent: empty }),
     );
@@ -280,8 +324,9 @@ class WatchHubCard extends HTMLElement {
     const header = el("header");
     if (this._config.title) header.append(el("h2", { textContent: this._config.title }));
     if (services.length > 1) {
-      const button = (id, textContent) => {
-        const node = el("button", { type: "button", textContent });
+      const button = (id, name, icon) => {
+        const node = el("button", { type: "button" }, icon || name);
+        if (icon) Object.assign(node, { className: "icon", title: name, ariaLabel: name });
         node.setAttribute("aria-pressed", String(this._filter === id));
         node.addEventListener("click", () => {
           this._filter = id;
@@ -297,7 +342,7 @@ class WatchHubCard extends HTMLElement {
           "div",
           { className: "filters" },
           button(null, "All"),
-          ...services.map((service) => button(service.entry_id, service.name)),
+          ...services.map((service) => button(service.entry_id, service.name, this._icon(service.service))),
         ),
       );
     }
