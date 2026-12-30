@@ -19,7 +19,7 @@ from ..const import (
     CONF_SERVER_ID,
     CONF_SERVICE,
 )
-from . import apple_tv, prime_video, skyshowtime
+from . import apple_tv, prime_video, skyshowtime, videoland
 from . import max as max_provider
 from .apple_tv import AppleTvProvider
 from .base import Provider
@@ -28,6 +28,7 @@ from .netflix import NetflixProvider, create_session
 from .plex import PlexProvider
 from .prime_video import PrimeVideoProvider
 from .skyshowtime import SkyShowtimeProvider
+from .videoland import VideolandProvider
 
 
 def _apple_tv(hass: HomeAssistant, entry: ConfigEntry) -> Provider:
@@ -79,12 +80,22 @@ def _skyshowtime(hass: HomeAssistant, entry: ConfigEntry) -> Provider:
     )
 
 
+def _videoland(hass: HomeAssistant, entry: ConfigEntry) -> Provider:
+    return VideolandProvider(
+        videoland.create_session(hass),
+        entry.data[CONF_COOKIES],
+        entry.data[CONF_DEVICE_ID],
+        entry.data[CONF_PROFILE_ID],
+    )
+
+
 PROVIDERS: dict[str, Callable[[HomeAssistant, ConfigEntry], Provider]] = {
     AppleTvProvider.key: _apple_tv,
     MaxProvider.key: _hbo_max,
     NetflixProvider.key: _netflix,
     PrimeVideoProvider.key: _prime_video,
     SkyShowtimeProvider.key: _skyshowtime,
+    VideolandProvider.key: _videoland,
     PlexProvider.key: lambda hass, entry: PlexProvider(
         hass, entry.data[CONF_SERVER_ID]
     ),

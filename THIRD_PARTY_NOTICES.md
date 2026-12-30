@@ -36,6 +36,13 @@ code is copied, so this project stays under its own MIT license. The signing key
 is the same for every install of the SkyShowtime app and is not a secret of the
 user's.
 
+## Videoland
+
+Which endpoints Videoland's website reads the lists from, and the public account key
+and image signing value it carries, were learned from the website itself. None of its
+code is copied. Those values are the same for every visitor and are not a secret of
+the user's.
+
 ## Netflix
 
 The Netflix reader is based on the Kodi add-on

@@ -10,9 +10,8 @@ watch, with the service each title is on.
 | Prime Video | Yes | Yes | With the cookies of a browser session |
 | SkyShowtime | Yes | Yes | With the cookies of a browser session |
 | HBO Max | Yes | Yes (My List) | By linking Home Assistant as a device |
+| Videoland | Yes | Yes (Mijn Kijklijst) | With the cookies of a browser session |
 | Plex | Yes | Yes | Through Home Assistant's Plex integration |
-
-Videoland isn't supported yet.
 
 ## Install
 
@@ -37,6 +36,9 @@ The setup screen explains how to copy the `media-user-token` cookie. Treat it li
 a password; it is stored in the same way as the Netflix cookies below. Choose
 the country of your Apple Account. When Apple ends the session, Home Assistant
 asks for a new token.
+
+Continue watching leaves out series that are at 0% of the first episode of the first
+season.
 
 If a list is wrong, download the diagnostics of the Apple TV entry. They count the
 titles by Apple's reason to show them, without naming them.
@@ -153,6 +155,31 @@ reverse-engineered from the GPL [slyguy](https://github.com/matthuisman/slyguy.a
 Kodi add-on — facts only, no code copied, so the project stays MIT. See
 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
 
+## Videoland
+
+Videoland has no public API. Watch Hub reads your lists the way the Videoland
+website does, with a session from your browser, every 30 minutes. That may go
+against Videoland's terms of use, and it can stop working whenever Videoland
+changes its website.
+
+The setup screen explains how to copy the cookies, then lets you choose a profile.
+Copy them from the request named `accounts.getAccountInfo`: other requests miss some
+of the cookies that are needed. Use a private browser window and close it without
+signing out, because signing out ends the session. To add a second profile, add Watch
+Hub again.
+
+**Treat the cookies like a password.** They are stored in the same way as the
+Netflix cookies above. When Videoland ends the session, Home Assistant asks for new
+ones.
+
+Continue watching is the row **Verder kijken** of Videoland's home page, so it also
+has the next episode of a series you're watching. Videoland adds series you haven't
+started: Watch Hub leaves out those at 0% of the first episode of the first season.
+Videoland tells the number of an episode but not its season. Watch Hub reads up to 80 titles of the watchlist.
+
+If a list is wrong or empty, download the diagnostics of the Videoland entry. They
+count the rows and titles Watch Hub found, without naming them.
+
 ## TMDB
 
 With a free API key of [TMDB](https://www.themoviedb.org/settings/api), Watch Hub
@@ -223,6 +250,7 @@ box. The box is turned on when it is off.
 | SkyShowtime | Plays the film or episode, or opens the series |
 | Plex | Opens what you're watching on your server. Press select on the remote to play. For the watchlist it only opens the app |
 | Netflix | Only opens the app, as it ignores links to titles |
+| Videoland | Only opens the app |
 
 The first time, the Apple TV can ask whether to open the link in Plex.
 

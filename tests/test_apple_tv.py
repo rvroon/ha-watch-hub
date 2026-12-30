@@ -256,6 +256,42 @@ async def test_lists(hass, apple_entry, apple):
     assert hass.states.get("sensor.apple_tv_watchlist").state == "3"
 
 
+async def test_series_that_were_not_started_are_left_out(hass, apple, apple_entry):
+    def episode(item_id, season, number, seconds):
+        event = {"playCursorInSeconds": seconds, "mediaLengthInSeconds": 3000}
+        return title(
+            item_id,
+            "Episode",
+            context="Continue",
+            seasonNumber=season,
+            episodeNumber=number,
+            playable={"playEvent": event if seconds is not None else None},
+        )
+
+    film = {"playCursorInSeconds": 0, "mediaLengthInSeconds": 3000}
+    apple.lists[atv.UP_NEXT] = [
+        episode("unstarted", 1, 1, 5),
+        episode("started", 1, 1, 60),
+        episode("unknown", 1, 1, None),
+        episode("next", 1, 2, 0),
+        episode("tenth", 1, 10, 0),
+        episode("season", 2, 1, 0),
+        title("film", context="Continue", playable={"playEvent": film}),
+    ]
+    await apple_entry.runtime_data.async_refresh()
+    items = apple_entry.runtime_data.data.continue_watching
+    assert [item.id for item in items] == [
+        "started",
+        "unknown",
+        "next",
+        "tenth",
+        "season",
+        "film",
+    ]
+    details = await async_get_config_entry_diagnostics(hass, apple_entry)
+    assert details["details"]["not_started"] == 1
+
+
 async def test_empty_lists(apple, apple_entry):
     apple.lists = {path: [] for path in apple.lists}
     await apple_entry.runtime_data.async_refresh()
@@ -275,6 +311,7 @@ async def test_diagnostics(hass, apple_entry):
     assert details["details"] == {
         "country": "nl",
         "up_next": {"Continue": 2, "AddedToUpNext": 1, "NextEpisode": 1},
+        "not_started": 0,
     }
     assert "Title" not in json.dumps(details)
 

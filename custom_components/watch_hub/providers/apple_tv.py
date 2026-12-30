@@ -232,6 +232,14 @@ def parse_item(item: Any, *, with_progress: bool) -> WatchItem | None:
     )
 
 
+def _not_started(item: WatchItem) -> bool:
+    """Tell if nothing was watched yet of a series in Continue Watching.
+
+    The first episode of a later season is the next one to watch, so that isn't one.
+    """
+    return item.progress == 0 and (item.episode or "").split(" ")[0] == "S1:E1"
+
+
 # --- Provider ----------------------------------------------------------------
 
 
@@ -265,6 +273,7 @@ class AppleTvProvider(Provider):
         self._country = country.lower()
         self._run = run_in_executor
         self._contexts: Counter[str] = Counter()
+        self._not_started = 0
 
     async def async_check(self) -> None:
         """Raise an error when the lists can't be read with this token."""
@@ -280,11 +289,14 @@ class AppleTvProvider(Provider):
         config = await self._sign_in()
         up_next = await self._shelf(config, UP_NEXT)
         self._contexts = Counter(str(_dig(item, "context")) for item in up_next)
+        watching = self._parse(
+            [item for item in up_next if _dig(item, "context") != ON_WATCHLIST],
+            with_progress=True,
+        )
+        started = [item for item in watching if not _not_started(item)]
+        self._not_started = len(watching) - len(started)
         return WatchData(
-            continue_watching=self._parse(
-                [item for item in up_next if _dig(item, "context") != ON_WATCHLIST],
-                with_progress=True,
-            ),
+            continue_watching=started,
             watchlist=self._parse(
                 await self._shelf(config, WATCHLIST), with_progress=False
             ),
@@ -292,7 +304,11 @@ class AppleTvProvider(Provider):
 
     def diagnostics(self) -> dict[str, Any]:
         """Return why the titles are in Up Next, not which ones."""
-        return {"country": self._country, "up_next": dict(self._contexts)}
+        return {
+            "country": self._country,
+            "up_next": dict(self._contexts),
+            "not_started": self._not_started,
+        }
 
     async def _sign_in(self) -> SiteConfig:
         """Load the page and prove that Apple accepts the token.
