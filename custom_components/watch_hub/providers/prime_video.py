@@ -13,20 +13,29 @@ from __future__ import annotations
 import json
 import re
 from collections import Counter
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass, field
-from datetime import timedelta
-from http.cookies import CookieError, SimpleCookie
-from typing import Any, ClassVar, override
+from typing import Any, ClassVar, Self, override
 from urllib.parse import urlencode, urlsplit
 
 import aiohttp
 from homeassistant.core import HomeAssistant
-from homeassistant.helpers.aiohttp_client import async_create_clientsession
 from yarl import URL
 
-from ..const import CONF_COOKIES
-from .base import Provider, ProviderAuthError, ProviderError, WatchData, WatchItem
+from ..const import CONF_COOKIES, CONF_PROFILE_ID
+from .base import ProviderAuthError, ProviderError, WatchData, WatchItem
+from .web import (
+    USER_AGENT,
+    Profile,
+    WebProvider,
+    check_status,
+    cookie_session,
+    dicts,
+    dig,
+    parse_json,
+    read_cookies,
+    send,
+)
 
 BASE_URL = "https://www.primevideo.com"
 APP_URL = "https://app.primevideo.com"
@@ -34,12 +43,6 @@ HOME_URL = f"{BASE_URL}/storefront"
 WATCHLIST_URL = f"{BASE_URL}/mystuff/watchlist"
 ROWS_URL = f"{BASE_URL}/api/getLandingPage"
 ITEMS_URL = f"{BASE_URL}/api/paginateCollection"
-TIMEOUT = aiohttp.ClientTimeout(total=30)
-
-USER_AGENT = (
-    "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
-    "(KHTML, like Gecko) Chrome/155.0.0.0 Safari/537.36"
-)
 
 # The cookie that holds the sign-in, "at-main-av" for most accounts
 _SIGN_IN_COOKIE_RE = re.compile(r"at-[\w-]+")
@@ -77,11 +80,9 @@ _IMAGE_RE = re.compile(
 
 
 @dataclass(slots=True)
-class Profile:
-    """A Prime Video profile."""
+class PrimeProfile(Profile):
+    """A Prime Video profile, with what it takes to switch to it."""
 
-    id: str
-    name: str
     active: bool = False
     locked: bool = False
     switch_path: str = field(default="", repr=False)
@@ -93,7 +94,7 @@ class Page:
     """What a page of the website holds."""
 
     body: dict[str, Any] = field(repr=False)
-    profiles: list[Profile]
+    profiles: list[PrimeProfile]
 
     @property
     def active_profile(self) -> str:
@@ -115,20 +116,7 @@ def parse_cookies(text: str) -> dict[str, str]:
 
     Raises ValueError when the cookie that holds the sign-in is missing.
     """
-    text = text.strip()
-    cookies: dict[str, str] = {}
-    if text.startswith("["):
-        try:
-            cookies = {str(c["name"]): str(c["value"]) for c in json.loads(text)}
-        except (KeyError, TypeError, ValueError):
-            raise ValueError("Not a cookie export") from None
-    else:
-        if text.lower().startswith("cookie:"):
-            text = text[7:]
-        for part in text.replace("\n", ";").split(";"):
-            name, separator, value = part.strip().partition("=")
-            if separator:
-                cookies[name.strip()] = value.strip()
+    cookies = read_cookies(text)
     if not _has_sign_in(cookies):
         raise ValueError("The sign-in cookie is missing")
     return cookies
@@ -137,45 +125,15 @@ def parse_cookies(text: str) -> dict[str, str]:
 def create_session(
     hass: HomeAssistant, cookies: dict[str, str]
 ) -> aiohttp.ClientSession:
-    """Create a session of its own, so the cookies stay out of the shared one."""
-    jar = aiohttp.CookieJar(quote_cookie=False)
-    for name, value in cookies.items():
-        cookie: SimpleCookie = SimpleCookie()
-        try:
-            cookie[name] = value
-        except CookieError:
-            continue
-        # The jar only sends them to primevideo.com and its subdomains, over https
-        cookie[name]["domain"] = "primevideo.com"
-        cookie[name]["path"] = "/"
-        cookie[name]["secure"] = True
-        jar.update_cookies(cookie, URL(BASE_URL))
-    return async_create_clientsession(
-        hass,
-        cookie_jar=jar,
-        # Amazon sends longer headers than aiohttp accepts by default
-        max_line_size=32768,
-        max_field_size=32768,
-    )
+    """Create a session that holds the cookies."""
+    return cookie_session(hass, cookies, "primevideo.com")
 
 
 # --- Parsing -----------------------------------------------------------------
 
 
-def _dig(value: Any, *path: str) -> Any:
-    for key in path:
-        value = value.get(key) if isinstance(value, dict) else None
-    return value
-
-
-def _dicts(value: Any) -> list[dict[str, Any]]:
-    """Return the objects of a list, whatever the value turns out to be."""
-    if not isinstance(value, list):
-        return []
-    return [item for item in value if isinstance(item, dict)]
-
-
 def _number(value: Any) -> float:
+    """Return a positive number with its decimals, 0 for anything else."""
     if isinstance(value, bool) or not isinstance(value, int | float):
         return 0
     return max(value, 0)
@@ -191,23 +149,23 @@ def _embedded(pattern: re.Pattern[str], html: str) -> Any:
         raise ProviderError("The Prime Video page could not be read") from None
 
 
-def _profiles(body: Any) -> list[Profile]:
-    data = _dig(body, "sitewide", "sitewide-navigation-bar", "profiles")
-    permissions = _dig(data, "permissions", "editAndEnterPermissions")
-    active = _dig(data, "activeProfile")
+def _profiles(body: Any) -> list[PrimeProfile]:
+    data = dig(body, "sitewide", "sitewide-navigation-bar", "profiles")
+    permissions = dig(data, "permissions", "editAndEnterPermissions")
+    active = dig(data, "activeProfile")
     profiles = []
-    for item in _dicts([active]) + _dicts(_dig(data, "otherProfiles")):
+    for item in dicts([active]) + dicts(dig(data, "otherProfiles")):
         if not (profile_id := item.get("id")):
             continue
-        params = _dig(item, "switchLink", "query")
-        enter = _dig(permissions, profile_id, "enterPermission", "action")
+        params = dig(item, "switchLink", "query")
+        enter = dig(permissions, profile_id, "enterPermission", "action")
         profiles.append(
-            Profile(
+            PrimeProfile(
                 id=str(profile_id),
                 name=str(item.get("name") or profile_id),
                 active=item is active,
                 locked=enter not in (None, "ALLOWED"),
-                switch_path=str(_dig(item, "switchLink", "partialURL") or ""),
+                switch_path=str(dig(item, "switchLink", "partialURL") or ""),
                 switch_params={
                     str(name): str(value)
                     for name, value in (
@@ -222,16 +180,16 @@ def _profiles(body: Any) -> list[Profile]:
 
 def parse_page(html: str) -> Page:
     """Read the data that is embedded in a page of the website."""
-    if not _dig(_embedded(_GLOBAL_DATA_RE, html), "RequestContext", "customerID"):
+    if not dig(_embedded(_GLOBAL_DATA_RE, html), "RequestContext", "customerID"):
         raise ProviderAuthError("Prime Video has signed this session out")
-    body = _dig(_embedded(_PAGE_DATA_RE, html), "init", "preparations", "body")
+    body = dig(_embedded(_PAGE_DATA_RE, html), "init", "preparations", "body")
     if not isinstance(body, dict):
         raise ProviderError("The Prime Video page has no content")
     return Page(body=body, profiles=_profiles(body))
 
 
 def _image_url(item: dict[str, Any]) -> str | None:
-    url = _dig(item, "images", "cover", "url")
+    url = dig(item, "images", "cover", "url")
     if not isinstance(url, str) or not url.startswith("https://"):
         return None
     if match := _IMAGE_RE.fullmatch(url):
@@ -241,7 +199,7 @@ def _image_url(item: dict[str, Any]) -> str | None:
 
 def _detail_url(item: dict[str, Any]) -> str:
     """Return the address of a title, without the tracking parts."""
-    path = urlsplit(str(_dig(item, "link", "url") or "")).path
+    path = urlsplit(str(dig(item, "link", "url") or "")).path
     path = path.partition("/ref=")[0]
     return f"{BASE_URL}{path}" if re.match(r"/\w", path) else BASE_URL
 
@@ -261,10 +219,10 @@ def parse_item(item: dict[str, Any], *, with_progress: bool) -> WatchItem | None
         if kind == "show" and full_title.startswith(f"{title} - "):
             episode = full_title.removeprefix(f"{title} - ").strip() or None
         # Without progress the next episode is up
-        if percentage := min(_number(_dig(item, "progress", "percentage")), 100):
+        if percentage := min(_number(dig(item, "progress", "percentage")), 100):
             progress = round(percentage)
             # The length isn't given, but follows from the position
-            if position := _number(_dig(item, "playbackAction", "resumeTime")):
+            if position := _number(dig(item, "playbackAction", "resumeTime")):
                 runtime = position * 100 / percentage
                 minutes_left = round((runtime - position) / 60)
 
@@ -287,14 +245,12 @@ def _find_continue_watching(rows: list[dict[str, Any]]) -> dict[str, Any] | None
 # --- Provider ----------------------------------------------------------------
 
 
-class PrimeVideoProvider(Provider):
+class PrimeVideoProvider(WebProvider):
     """Prime Video, read with the session of one profile."""
 
     key = "prime_video"
     name = "Prime Video"
     tmdb_names: ClassVar = ("Amazon Prime Video", "Prime Video")
-    # A private website: keep the number of visits low
-    update_interval = timedelta(minutes=30)
 
     def __init__(
         self,
@@ -304,19 +260,34 @@ class PrimeVideoProvider(Provider):
         run_in_executor: Callable[..., Awaitable[Any]],
     ) -> None:
         """Initialize the provider. Without a profile it keeps the active one."""
-        self._session = session
+        super().__init__(session)
         self._cookies = dict(cookies)
         self._profile_id = profile_id
         self._run = run_in_executor
         self._rows_seen: list[dict[str, Any]] = []
         self._cards_seen: dict[str, dict[str, int]] = {}
 
+    @override
+    @classmethod
+    def create(cls, hass: HomeAssistant, data: Mapping[str, Any]) -> Self:
+        """Create the provider with the data of a config entry."""
+        cookies = data[CONF_COOKIES]
+        return cls(
+            create_session(hass, cookies),
+            cookies,
+            data.get(CONF_PROFILE_ID),
+            hass.async_add_executor_job,
+        )
+
+    parse_credentials = staticmethod(parse_cookies)
+
+    @override
     async def async_get_profiles(self) -> tuple[list[Profile], str]:
         """Return the profiles of the account and the id of the active one."""
         page = await self._load_page(HOME_URL)
         if not page.profiles:
             raise ProviderError("Prime Video returned no profiles")
-        return page.profiles, page.active_profile
+        return list(page.profiles), page.active_profile
 
     @override
     def tv_url(self, item: WatchItem) -> str | None:
@@ -333,10 +304,10 @@ class PrimeVideoProvider(Provider):
 
         watching = await self._continue_watching(home)
         watchlist = await self._load_page(WATCHLIST_URL)
-        rows = _dig(watchlist.body, "content", "baseOutput", "containers")
+        rows = dig(watchlist.body, "content", "baseOutput", "containers")
         if not isinstance(rows, list):
             raise ProviderError("The Prime Video watchlist could not be read")
-        grid = next(iter(_dicts(rows)), None)
+        grid = next(iter(dicts(rows)), None)
         return WatchData(
             continue_watching=(
                 await self._row_items(watching, "home", with_progress=True)
@@ -371,22 +342,11 @@ class PrimeVideoProvider(Provider):
 
     async def _request(self, method: str, url: str, **kwargs: Any) -> tuple[str, URL]:
         headers = {"User-Agent": USER_AGENT, **kwargs.pop("headers", {})}
-        try:
-            async with self._session.request(
-                method, url, headers=headers, timeout=TIMEOUT, **kwargs
-            ) as response:
-                if response.status == 401:
-                    raise ProviderAuthError("Prime Video doesn't accept the session")
-                if response.status >= 400:
-                    raise ProviderError(
-                        f"Prime Video answered with HTTP {response.status}"
-                    )
-                return await response.text(errors="replace"), response.url
-        except (aiohttp.ClientError, TimeoutError) as err:
-            # "from None": the message can hold an address with a token
-            raise ProviderError(
-                f"Prime Video could not be reached ({type(err).__name__})"
-            ) from None
+        answer = await send(
+            self._session, self.name, method, url, headers=headers, **kwargs
+        )
+        check_status(self.name, answer)
+        return answer.text, answer.url
 
     async def _load_page(self, url: str) -> Page:
         html, final_url = await self._request(
@@ -419,11 +379,7 @@ class PrimeVideoProvider(Provider):
         return text
 
     async def _api(self, url: str, params: list[tuple[str, str]]) -> dict[str, Any]:
-        text = await self._post(url, params)
-        try:
-            answer = json.loads(text)
-        except ValueError:
-            raise ProviderError("Prime Video sent no JSON") from None
+        answer = parse_json(self.name, await self._post(url, params))
         if not isinstance(answer, dict):
             raise ProviderError("Prime Video sent an unexpected answer")
         return answer
@@ -448,18 +404,18 @@ class PrimeVideoProvider(Provider):
     # Rows
 
     async def _continue_watching(self, home: Page) -> dict[str, Any] | None:
-        rows = _dicts(home.body.get("containers"))
+        rows = dicts(home.body.get("containers"))
         if not rows:
             raise ProviderError("The Prime Video home page has no rows")
         self._rows_seen = []
         self._see_rows(rows)
         pagination = home.body.get("pagination")
         for _ in range(MAX_ROW_PAGES):
-            query = _dig(pagination, "queryParameters")
+            query = dig(pagination, "queryParameters")
             if _find_continue_watching(rows) or not isinstance(query, dict):
                 break
             answer = await self._api(ROWS_URL, _rows_params(query))
-            rows = _dicts(answer.get("containers"))
+            rows = dicts(answer.get("containers"))
             self._see_rows(rows)
             pagination = answer.get("pagination")
         return _find_continue_watching(rows)
@@ -478,7 +434,7 @@ class PrimeVideoProvider(Provider):
         self, row: dict[str, Any], page_id: str, *, with_progress: bool
     ) -> list[WatchItem]:
         """Return the items of a row, with those the website loads on scrolling."""
-        cards = _dicts(row.get("entities"))
+        cards = dicts(row.get("entities"))
         target = row.get("paginationTargetId")
         token = row.get("paginationServiceToken")
         start = row.get("paginationStartIndex")
@@ -498,17 +454,17 @@ class PrimeVideoProvider(Provider):
                     *API_PARAMS,
                 ],
             )
-            more = _dicts(answer.get("entities"))
+            more = dicts(answer.get("entities"))
             # Prime Video also answers like this when it refuses the token
             if not more and len(cards) < _number(row.get("estimatedTotal")):
                 raise ProviderError("Prime Video returned only a part of a list")
             cards += more
             if not more or not answer.get("hasMoreItems"):
                 break
-            query = _dig(answer, "pagination", "queryParameters")
-            target = _dig(query, "targetId")
-            token = _dig(query, "serviceToken")
-            start = _dig(query, "startIndex")
+            query = dig(answer, "pagination", "queryParameters")
+            target = dig(query, "targetId")
+            token = dig(query, "serviceToken")
+            start = dig(query, "startIndex")
 
         self._cards_seen[page_id] = dict(
             Counter(str(card.get("entityType")) for card in cards)

@@ -3,9 +3,12 @@
 from __future__ import annotations
 
 from abc import ABC, abstractmethod
+from collections.abc import Mapping
 from dataclasses import asdict, dataclass, field
 from datetime import UTC, datetime, timedelta
-from typing import Any, ClassVar
+from typing import Any, ClassVar, Self
+
+from homeassistant.core import HomeAssistant
 
 
 class ProviderError(Exception):
@@ -62,9 +65,17 @@ def release_year(value: Any) -> int | None:
     if value > 10_000:
         try:
             value = datetime.fromtimestamp(value / 1000, UTC).year
-        except (OverflowError, OSError, ValueError):
+        except OverflowError, OSError, ValueError:
             return None
     return int(value) if 1870 < value < 2200 else None
+
+
+def not_started(item: WatchItem) -> bool:
+    """Tell if nothing was watched yet of a series in Continue Watching.
+
+    The first episode of a later season is the next one to watch, so that isn't one.
+    """
+    return item.progress == 0 and (item.episode or "").split(" ")[0] == "S1:E1"
 
 
 class Provider(ABC):
@@ -82,6 +93,14 @@ class Provider(ABC):
     # Whether the page it opens starts to play with a press on select. Leave it off
     # for apps that may ask who is watching, or the press picks a profile.
     tv_select: ClassVar[bool] = False
+
+    @classmethod
+    @abstractmethod
+    def create(cls, hass: HomeAssistant, data: Mapping[str, Any]) -> Self:
+        """Create the provider with the data of a config entry.
+
+        While a service is being added, the profile isn't in there yet.
+        """
 
     @abstractmethod
     async def async_fetch(self) -> WatchData:

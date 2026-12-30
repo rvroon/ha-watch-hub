@@ -105,7 +105,7 @@ async def ws_play(
         ),
         None,
     )
-    if not found:
+    if not entry or not found:
         connection.send_error(
             msg["id"], websocket_api.ERR_NOT_FOUND, "Not on the lists"
         )

@@ -31,3 +31,13 @@ jobs:
           pip install -r requirements_test.txt
           pip install "$(python -c 'import homeassistant as h; print(h.__path__[0])' | xargs -I{} grep -E "^habluetooth==" {}/package_constraints.txt)"
       - run: pytest
+      # In this job, as it is one that has to pass before a merge
+      - run: pip install -r requirements_lint.txt
+      - run: ruff check
+      - run: ruff format --check
+      - run: mypy
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - run: npm ci --ignore-scripts
+      - run: npm test

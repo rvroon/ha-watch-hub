@@ -294,10 +294,10 @@ async def test_add(hass, plex, site):
     configure = hass.config_entries.flow.async_configure
     result = await _add(hass)
     result = await configure(result["flow_id"], {"cookies": "NetflixId=only"})
-    assert result["errors"] == {"base": "missing_cookies"}
+    assert result["errors"] == {"base": "netflix_missing_cookies"}
     site.status = "ANONYMOUS"
     result = await configure(result["flow_id"], {"cookies": HEADER})
-    assert result["errors"] == {"base": "invalid_auth"}
+    assert result["errors"] == {"base": "netflix_invalid_auth"}
     site.status = "CURRENT_MEMBER"
     result = await configure(result["flow_id"], {"cookies": HEADER})
     assert result["step_id"] == "netflix_profile"
@@ -313,7 +313,7 @@ async def test_sign_in_again(hass, netflix_entry, site):
     await netflix_entry.runtime_data.async_refresh()
     await hass.async_block_till_done()
     [flow] = hass.config_entries.flow.async_progress()
-    assert flow["step_id"] == "reauth_confirm"
+    assert flow["step_id"] == "netflix_reauth"
     site.status = "CURRENT_MEMBER"
     result = await hass.config_entries.flow.async_configure(
         flow["flow_id"], {"cookies": HEADER.replace("-1", "-new")}

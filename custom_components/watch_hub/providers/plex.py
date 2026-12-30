@@ -6,11 +6,13 @@ there is no second sign-in and no token to store.
 
 from __future__ import annotations
 
-from typing import Any, ClassVar, override
+from collections.abc import Mapping
+from typing import Any, ClassVar, Self, override
 from urllib.parse import quote
 
 from homeassistant.core import HomeAssistant
 
+from ..const import CONF_SERVER_ID
 from .base import Provider, ProviderError, WatchData, WatchItem, release_year
 
 APP_URL = "https://app.plex.tv/desktop/#!"
@@ -117,6 +119,12 @@ class PlexProvider(Provider):
         """Initialize the provider."""
         self._hass = hass
         self._server_id = server_id
+
+    @override
+    @classmethod
+    def create(cls, hass: HomeAssistant, data: Mapping[str, Any]) -> Self:
+        """Create the provider with the data of a config entry."""
+        return cls(hass, data[CONF_SERVER_ID])
 
     @override
     def tv_url(self, item: WatchItem) -> str | None:

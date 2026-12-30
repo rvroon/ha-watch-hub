@@ -4,9 +4,13 @@ import re
 from unittest.mock import patch
 
 from homeassistant.config_entries import ConfigEntryState
+from pytest_homeassistant_custom_component.common import MockConfigEntry
 from requests.exceptions import ConnectionError as RequestsConnectionError
 
 from custom_components import watch_hub
+from custom_components.watch_hub.diagnostics import async_get_config_entry_diagnostics
+
+from .conftest import episode
 
 
 async def test_sensors(hass, entry):
@@ -93,3 +97,31 @@ async def test_card_is_served(hass, entry, hass_client_no_auth):
     response = await client.get("/watch_hub/watch-hub-card.js")
     assert response.status == 200
     assert "watch-hub-card" in await response.text()
+
+
+async def test_diagnostics_when_a_service_did_not_load(hass, entry):
+    hass.data["plex"]["servers"].clear()
+    await hass.config_entries.async_reload(entry.entry_id)
+    details = await async_get_config_entry_diagnostics(hass, entry)
+    assert details["service"] == "plex"
+    assert details["state"] == "setup_retry"
+    assert details["reason"]
+
+
+async def test_diagnostics_of_tmdb_when_it_did_not_load(hass):
+    entry = MockConfigEntry(domain="watch_hub", data={"service": "tmdb"})
+    entry.add_to_hass(hass)
+    details = await async_get_config_entry_diagnostics(hass, entry)
+    assert details == {"service": "tmdb", "state": "not_loaded", "reason": None}
+
+
+async def test_series_that_were_not_started_are_left_out(hass, entry, server):
+    server.plex_server.continueWatching.return_value = [
+        episode("1", "New", parentIndex=1, index=1),
+        episode("2", "Busy", parentIndex=1, index=2),
+    ]
+    await entry.runtime_data.async_refresh()
+    items = entry.runtime_data.data.continue_watching
+    assert [item.title for item in items] == ["Busy"]
+    details = await async_get_config_entry_diagnostics(hass, entry)
+    assert details["not_started"] == 1

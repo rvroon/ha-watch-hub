@@ -97,7 +97,7 @@ async def async_wikidata_ids(
                 key = (row["property"]["value"].rsplit("/", 1)[1], row["id"]["value"])
                 if imdb_id := valid_id(row["imdb"]["value"]):
                     found.setdefault(key, set()).add(imdb_id)
-        except (IndexError, KeyError, TypeError):
+        except IndexError, KeyError, TypeError:
             raise LookupFailed("Wikidata sent an unknown answer") from None
     return {key: next(iter(ids)) for key, ids in found.items() if len(ids) == 1}
 
@@ -249,7 +249,7 @@ class ImdbRatings:
                 except InvalidKeyError:
                     self._key_refused = True
                     raise
-                except (AttributeError, KeyError, TypeError, ValueError):
+                except AttributeError, KeyError, TypeError, ValueError:
                     raise LookupFailed("TMDB sent an unknown answer") from None
                 self._remember(key, imdb_id)
 

@@ -7,3 +7,6 @@ secrets.yaml
 *cookies*.txt
 *cookies*.json
 .DS_Store
+node_modules/
+.mypy_cache/
+.ruff_cache/

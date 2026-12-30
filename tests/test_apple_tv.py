@@ -289,7 +289,7 @@ async def test_series_that_were_not_started_are_left_out(hass, apple, apple_entr
         "film",
     ]
     details = await async_get_config_entry_diagnostics(hass, apple_entry)
-    assert details["details"]["not_started"] == 1
+    assert details["not_started"] == 1
 
 
 async def test_empty_lists(apple, apple_entry):
@@ -311,7 +311,6 @@ async def test_diagnostics(hass, apple_entry):
     assert details["details"] == {
         "country": "nl",
         "up_next": {"Continue": 2, "AddedToUpNext": 1, "NextEpisode": 1},
-        "not_started": 0,
     }
     assert "Title" not in json.dumps(details)
 
@@ -394,3 +393,35 @@ async def test_reauth(hass, apple, apple_entry):
     await hass.async_block_till_done()
     assert apple_entry.data["token"] == NEW_TOKEN
     assert apple_entry.state is ConfigEntryState.LOADED
+
+
+async def _other_token(hass, apple):
+    apple.tokens = {TOKEN, NEW_TOKEN}
+    flow = (await _start(hass))["flow_id"]
+    return await hass.config_entries.flow.async_configure(
+        flow, {"token": NEW_TOKEN, "country": "NL"}
+    )
+
+
+async def test_same_account_with_another_token(hass, apple, apple_entry):
+    assert (await _other_token(hass, apple))["reason"] == "already_configured"
+
+
+async def test_second_account(hass, apple, apple_entry):
+    apple.lists[atv.WATCHLIST] = [title("m1"), title("m9")]
+    assert (await _other_token(hass, apple))["title"] == "Apple TV"
+
+
+async def test_reauth_with_another_account(hass, apple, apple_entry):
+    apple.tokens = {NEW_TOKEN}
+    await apple_entry.runtime_data.async_refresh()
+    await hass.async_block_till_done()
+    (flow,) = hass.config_entries.flow.async_progress()
+    lists = apple.lists
+    apple.lists = {atv.UP_NEXT: [], atv.WATCHLIST: [title("x1"), title("x2")]}
+    configure = hass.config_entries.flow.async_configure
+    result = await configure(flow["flow_id"], {"token": NEW_TOKEN})
+    assert result["errors"] == {"base": "apple_tv_wrong_account"}
+    apple.lists = {**lists, atv.WATCHLIST: [title("m1"), title("x2")]}
+    result = await configure(flow["flow_id"], {"token": NEW_TOKEN})
+    assert result["reason"] == "reauth_successful"

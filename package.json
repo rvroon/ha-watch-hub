@@ -1,0 +1,11 @@
+{
+  "private": true,
+  "description": "Tests of the Watch Hub card. The card itself needs no build.",
+  "type": "module",
+  "scripts": {
+    "test": "node --test tests/card.test.mjs"
+  },
+  "devDependencies": {
+    "jsdom": "^31.3.0"
+  }
+}

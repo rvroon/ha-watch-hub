@@ -37,8 +37,9 @@ a password; it is stored in the same way as the Netflix cookies below. Choose
 the country of your Apple Account. When Apple ends the session, Home Assistant
 asks for a new token.
 
-Continue watching leaves out series that are at 0% of the first episode of the first
-season.
+Apple doesn't tell whose session it is. Watch Hub compares the titles, to keep you from
+adding the same account twice or signing in again with another one. With only a few
+titles it can't tell.
 
 If a list is wrong, download the diagnostics of the Apple TV entry. They count the
 titles by Apple's reason to show them, without naming them.
@@ -137,18 +138,25 @@ The setup screen shows a code and a link. Open the link on a device that's signe
 in to HBO Max, enter the code, and Home Assistant is linked as a device. It then
 holds a long-lived device token, so you only link again if you remove the device
 from HBO Max. To add a second profile, add Watch Hub again.
+Watch Hub reads the profiles one after the other.
 
 **Choosing a profile changes the account's active profile.** HBO Max has no way
 to read one profile's lists without making it the account's active profile, so
 Watch Hub switches to the profile you pick (only when the account is on a
 different one). It doesn't interrupt anything you're watching, but your apps may
-open on that profile next time. With a single profile there's no effect.
+open on that profile next time. With two profiles in Watch Hub, it switches back and
+forth every 30 minutes. With a single profile there's no effect.
 
 **Treat the device token like a password.** It is stored unencrypted in Home
 Assistant's own configuration (`.storage`) and in its backups, never as part of
 this repository, and Watch Hub keeps it and the list contents' personal details
 out of logs, sensors, diagnostics and the card. To revoke it, remove the device
 in your HBO Max account settings; Home Assistant then asks you to link again.
+
+HBO Max sends 50 titles of a list at a time. Watch Hub asks for the rest, but this
+wasn't tested with an account that has more. If titles are missing, download the
+diagnostics of the HBO Max entry: `incomplete` names the lists that weren't read to the
+end.
 
 **This is fragile.** The endpoints and the request-signing scheme are
 reverse-engineered from the GPL [slyguy](https://github.com/matthuisman/slyguy.addons)
@@ -173,9 +181,7 @@ Netflix cookies above. When Videoland ends the session, Home Assistant asks for 
 ones.
 
 Continue watching is the row **Verder kijken** of Videoland's home page, so it also
-has the next episode of a series you're watching. Videoland adds series you haven't
-started: Watch Hub leaves out those at 0% of the first episode of the first season.
-Videoland tells the number of an episode but not its season. Watch Hub reads up to 80 titles of the watchlist.
+has the next episode of a series you're watching. Videoland tells the number of an episode but not its season. Watch Hub reads up to 80 titles of the watchlist.
 
 If a list is wrong or empty, download the diagnostics of the Videoland entry. They
 count the rows and titles Watch Hub found, without naming them.
@@ -225,7 +231,8 @@ A service that lists each season on its own, like Prime Video, has each season m
 on its own: a new season doesn't bring back the one you've seen.
 
 **Seen** above the watchlist shows what you marked, to put titles back. When you remove
-a title from the watchlist of the service, Watch Hub forgets that you marked it. What
+a title from the watchlist of the service, Watch Hub forgets that you marked it after
+six hours. It waits, because a service sometimes leaves out a title for a while. What
 you mark counts for everyone who uses your Home Assistant.
 
 Automations can use the actions `watch_hub.mark_seen` and `watch_hub.unmark_seen`:
@@ -291,6 +298,9 @@ the title on IMDb, or **Best rated first** to sort the watchlist.
 
 With only `continue_watching`, the titles show as posters, like the watchlist.
 
+The posters get larger when the card has more room. On a tablet, give the card the whole
+width: use a **Panel** view, or make its section span more columns.
+
 `service_icons` uses the icons of
 [custom-brand-icons](https://github.com/elax46/custom-brand-icons), which you install
 separately. Without them the card shows the names.
@@ -299,9 +309,16 @@ separately. Without them the card shows the names.
 
 Each service has a **Continue watching** and a **Watchlist** sensor. The state is
 the number of titles, without [the ones you've seen](#seen-titles), and the `titles`
-attribute holds the first 10. The lists
-refresh every 15 minutes, or 30 for every service except Plex, or
-[when you ask for it](#refresh-the-lists).
+attribute holds the first 10. The lists of Plex refresh every 15 minutes and those of the
+other services every 30, or [when you ask for it](#refresh-the-lists).
+
+Services add series you haven't started to Continue watching. Watch Hub leaves out those
+at 0% of the first episode of the first season. Prime Video doesn't tell the episode, so
+there they stay.
+
+A service that is blocked or away for a while keeps its last lists, and is tried again at
+the next refresh. Home Assistant only asks you to sign in again when the service itself
+refuses the session.
 
 Everyone who can sign in to your Home Assistant can see the lists.
 
@@ -326,10 +343,15 @@ combined into one, to go easy on the services.
 
 ## Add a service
 
-1. Subclass `Provider` in `custom_components/watch_hub/providers/` and return
-   `WatchData` from `async_fetch`.
-2. Add it to `PROVIDERS` in `providers/__init__.py`.
-3. Give it a step in `config_flow.py`, with its texts in `translations/en.json`.
+1. Subclass `Provider` in `custom_components/watch_hub/providers/`, or `WebProvider` of
+   `providers/web.py` when it needs a session of the user. Return `WatchData` from
+   `async_fetch`, and create the provider from the config entry in `create`.
+2. Send requests with `send` and `check_status` of `providers/web.py`, so the service
+   handles errors like the others. Use `TokenProvider` when it trades cookies for a
+   token.
+3. Add it to `PROVIDERS` in `providers/__init__.py`.
+4. Give it its steps in `config_flow.py`, with the texts in `translations/en.json`. They
+   are named after its key: `netflix`, `netflix_profile` and `netflix_reauth`.
 
 The sensors need no changes. For an icon on the card, add one to `ICONS` in
 `www/watch-hub-card.js`; without it the card shows the name. If its app on an Apple TV
@@ -340,6 +362,9 @@ and, when Wikidata has a property for the service, `catalog_id` and
 ## Develop
 
 ```sh
-pip install -r requirements_test.txt
+pip install -r requirements_test.txt -r requirements_lint.txt
 pytest
+ruff check && ruff format --check
+mypy
+npm ci --ignore-scripts && npm test # the card, with Node.js 22
 ```

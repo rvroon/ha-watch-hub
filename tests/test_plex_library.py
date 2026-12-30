@@ -13,6 +13,7 @@ from custom_components.watch_hub.providers.plex import (
     register_images,
     watchlist_item,
 )
+from custom_components.watch_hub.seen import FORGET_AFTER
 
 
 def test_real_episode_object():
@@ -65,7 +66,7 @@ def test_real_watchlist_ids():
     ]
 
 
-async def test_marking_one_title_keeps_the_others(hass, entry, server):
+async def test_marking_one_title_keeps_the_others(hass, entry, server, freezer):
     """When every title had the same id, one mark hid the whole watchlist."""
     server.account.watchlist.return_value = [
         watchlist_media("movie", KEYS[0], "A Film"),
@@ -85,6 +86,8 @@ async def test_marking_one_title_keeps_the_others(hass, entry, server):
     await coordinator.async_refresh()
     assert [item.title for item in coordinator.data.watchlist] == ["A Film", "Another"]
     assert coordinator.data.seen == []
+    freezer.tick(FORGET_AFTER)
+    await coordinator.async_refresh()
     assert "nan" not in coordinator.seen._entries[entry.entry_id]
 
     coordinator.async_set_seen(KEYS[0], True)

@@ -180,7 +180,7 @@ class Tmdb:
         answer = await self._get(f"find/{imdb_id}", external_source="imdb_id")
         try:
             return next((int(show["id"]) for show in answer["tv_results"]), None)
-        except (KeyError, TypeError, ValueError):
+        except KeyError, TypeError, ValueError:
             raise LookupFailed("TMDB sent an unknown answer") from None
 
     async def async_last_episode(self, show_id: int) -> Episode | None:
@@ -190,7 +190,7 @@ class Tmdb:
             if not (last := answer["last_episode_to_air"]):
                 return None
             season, aired = int(last["season_number"]), last["air_date"]
-        except (KeyError, TypeError, ValueError):
+        except KeyError, TypeError, ValueError:
             raise LookupFailed("TMDB sent an unknown answer") from None
         # Season 0 holds the specials
         return Episode(season, str(aired)) if season and aired else None
@@ -244,7 +244,7 @@ class Tmdb:
         found = {key: found[key] for key in most_known[:MAX_CANDIDATES]}
         await load([key for key in found if key not in details])
         if item.year and len(found) == 1:
-            [match] = found
+            match: int | None = next(iter(found))
         else:
             on_service = {
                 key for key in found if self._is_on(details[key], service_names)

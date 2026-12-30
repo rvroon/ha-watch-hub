@@ -1,0 +1,21 @@
+[tool.ruff]
+target-version = "py314"
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "B", "UP", "SIM", "RUF"]
+
+[tool.mypy]
+python_version = "3.14"
+files = ["custom_components/watch_hub"]
+ignore_missing_imports = true
+explicit_package_bases = true
+
+# Home Assistant 2026.10 replaced voluptuous by probatio, but the types of
+# voluptuous are the ones that are found
+[[tool.mypy.overrides]]
+module = [
+  "custom_components.watch_hub.config_flow",
+  "custom_components.watch_hub.services",
+  "custom_components.watch_hub.websocket",
+]
+disable_error_code = ["arg-type", "dict-item"]

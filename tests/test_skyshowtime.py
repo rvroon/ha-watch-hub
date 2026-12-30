@@ -64,6 +64,7 @@ class FakeSky:
         self.issued = 0
         self.reject_tokens: set[str] = set()
         self.requests: list[str] = []
+        self.blocked = self.unknown = False
         self.lists = {
             "/my-stuff": {
                 "wl": {
@@ -102,6 +103,10 @@ class FakeSky:
 
     async def sections(self, request):
         self.requests.append("sections")
+        if self.blocked:
+            return web.Response(status=403, text="<html>Access denied</html>")
+        if self.unknown:
+            return web.json_response({"something": "else"})
         assert "x-sky-signature" in request.headers
         token = request.headers.get("X-SkyOTT-UserToken")
         if not token or token in self.reject_tokens:
@@ -352,3 +357,42 @@ async def test_reauth(hass, fake, sky_entry):
     await hass.async_block_till_done()
     assert sky_entry.data["cookies"] == {"skyUMV": NEW_SESSION, "region": "nl"}
     assert sky_entry.state is ConfigEntryState.LOADED
+
+
+# Strange answers and other countries
+
+
+async def test_blocked_for_a_while(hass, fake, sky_entry):
+    """A page of a firewall is no reason to sign in again."""
+    fake.blocked = True
+    await sky_entry.runtime_data.async_refresh()
+    await hass.async_block_till_done()
+    assert not sky_entry.runtime_data.last_update_success
+    assert not hass.config_entries.flow.async_progress()
+    fake.blocked = False
+    await sky_entry.runtime_data.async_refresh()
+    assert sky_entry.runtime_data.last_update_success
+
+
+async def test_unknown_lists_keep_the_last_ones(fake, sky_entry):
+    fake.lists = {slug: None for slug in fake.lists}
+    fake.unknown = True
+    await sky_entry.runtime_data.async_refresh()
+    assert not sky_entry.runtime_data.last_update_success
+    assert len(sky_entry.runtime_data.data.watchlist) == 2
+
+
+async def test_empty_lists(fake, sky_entry):
+    fake.lists = {slug: {} for slug in fake.lists}
+    await sky_entry.runtime_data.async_refresh()
+    assert sky_entry.runtime_data.last_update_success
+    assert sky_entry.runtime_data.data.watchlist == []
+
+
+@pytest.mark.parametrize(
+    ("country", "language"),
+    [("NL", "nl-NL"), ("SE", "sv-SE"), ("DK", "da-DK"), ("CZ", "cs-CZ")],
+)
+async def test_language(hass, country, language):
+    provider = sky.SkyShowtimeProvider.create(hass, {**_data(), "country": country})
+    assert provider._ott()["X-SkyOTT-Language"] == language

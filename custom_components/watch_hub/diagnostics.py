@@ -7,7 +7,7 @@ from typing import Any
 from homeassistant.core import HomeAssistant
 
 from .const import CONF_SERVICE
-from .coordinator import WatchHubConfigEntry
+from .coordinator import WatchHubConfigEntry, WatchHubCoordinator
 from .imdb import DATA_IMDB
 from .tmdb import SERVICE
 
@@ -19,16 +19,27 @@ async def async_get_config_entry_diagnostics(
 
     Lists what to include, so nothing of the config entry gets in by accident.
     """
+    details: dict[str, Any] = {
+        "service": entry.data[CONF_SERVICE],
+        "state": entry.state.value,
+        "reason": entry.reason,
+    }
     if entry.data[CONF_SERVICE] == SERVICE:
-        return {"service": SERVICE, "details": hass.data[DATA_IMDB].diagnostics()}
+        if imdb := hass.data.get(DATA_IMDB):
+            details["details"] = imdb.diagnostics()
+        return details
 
-    coordinator = entry.runtime_data
+    # Only there while the service is loaded, and diagnostics matter most when not
+    coordinator: WatchHubCoordinator | None = getattr(entry, "runtime_data", None)
+    if coordinator is None:
+        return details
     items = [*coordinator.data.continue_watching, *coordinator.data.watchlist]
     return {
-        "service": coordinator.provider.key,
+        **details,
         "last_update_success": coordinator.last_update_success,
         "last_error": str(coordinator.last_exception or "") or None,
         "continue_watching": len(coordinator.data.continue_watching),
+        "not_started": coordinator.not_started,
         "watchlist": len(coordinator.data.watchlist),
         "seen": coordinator.seen.diagnostics(entry.entry_id, coordinator.data),
         "imdb": {

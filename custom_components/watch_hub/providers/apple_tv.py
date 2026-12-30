@@ -12,32 +12,36 @@ from __future__ import annotations
 import json
 import re
 from collections import Counter
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass, field
-from datetime import timedelta
-from typing import Any, ClassVar, override
+from typing import Any, ClassVar, Self, override
 from urllib.parse import quote, unquote
 
 import aiohttp
+from homeassistant.const import CONF_COUNTRY, CONF_TOKEN
 from homeassistant.core import HomeAssistant
-from homeassistant.helpers.aiohttp_client import async_create_clientsession
 
 from .base import (
-    Provider,
-    ProviderAuthError,
     ProviderError,
     WatchData,
     WatchItem,
     release_year,
 )
+from .web import (
+    USER_AGENT,
+    HttpError,
+    WebProvider,
+    check_status,
+    dig,
+    episode_label,
+    number,
+    parse_json,
+    plain_session,
+    send,
+)
 
 BASE_URL = "https://tv.apple.com"
 API_URL = f"{BASE_URL}/api/uts/v3"
-TIMEOUT = aiohttp.ClientTimeout(total=30)
-USER_AGENT = (
-    "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
-    "(KHTML, like Gecko) Chrome/155.0.0.0 Safari/537.36"
-)
 
 TOKEN_COOKIE = "media-user-token"
 SETTINGS = "user/settings"
@@ -54,15 +58,6 @@ _PAGE_DATA_RE = re.compile(
     r'<script[^>]*id="serialized-server-data"[^>]*>(.*?)</script>', re.DOTALL
 )
 _TOKEN_RE = re.compile(r"[\x21-\x7e]{20,}")
-
-
-class AppleTvHttpError(ProviderError):
-    """Apple answered with an error status."""
-
-    def __init__(self, status: int) -> None:
-        """Initialize the error."""
-        super().__init__(f"Apple TV answered with HTTP {status}")
-        self.status = status
 
 
 @dataclass(slots=True)
@@ -91,23 +86,17 @@ def parse_token(text: str) -> str:
     return text
 
 
-def _dig(value: Any, *path: str) -> Any:
-    for key in path:
-        value = value.get(key) if isinstance(value, dict) else None
-    return value
-
-
 def parse_page(html: str) -> SiteConfig:
     """Read the token and the request parameters of the website."""
     if not (match := _PAGE_DATA_RE.search(html)):
         raise ProviderError("Apple TV returned a page without data")
     try:
-        parts = _dig(json.loads(match.group(1)), "data")
+        parts = dig(json.loads(match.group(1)), "data")
     except ValueError:
         raise ProviderError("The Apple TV page could not be read") from None
     for part in parts if isinstance(parts, list) else []:
-        token = _dig(part, "data", "configureParams", "developerToken")
-        params = _dig(
+        token = dig(part, "data", "configureParams", "developerToken")
+        params = dig(
             part,
             "data",
             "configuration",
@@ -122,17 +111,11 @@ def parse_page(html: str) -> SiteConfig:
     raise ProviderError("The Apple TV page has no request settings")
 
 
-def _number(value: Any) -> int:
-    if isinstance(value, bool) or not isinstance(value, int | float):
-        return 0
-    return int(value) if value > 0 else 0
-
-
 def _image_url(image: Any, width: int) -> str | None:
     """Fill in the size and format of an image address."""
-    template = _dig(image, "url")
-    full_width = _number(_dig(image, "width"))
-    full_height = _number(_dig(image, "height"))
+    template = dig(image, "url")
+    full_width = number(dig(image, "width"))
+    full_height = number(dig(image, "height"))
     if (
         not isinstance(template, str)
         or not template.startswith("https://")
@@ -158,8 +141,8 @@ def _images(item: dict[str, Any]) -> tuple[str | None, str | None]:
         "showPosterArt",
         "shelfImageBackground",
     ):
-        image = _dig(item, "images", name)
-        if _number(_dig(image, "width")) > _number(_dig(image, "height")):
+        image = dig(item, "images", name)
+        if number(dig(image, "width")) > number(dig(image, "height")):
             landscape = landscape or _image_url(image, 640)
         else:
             portrait = portrait or _image_url(image, 400)
@@ -179,8 +162,8 @@ def _playable(item: dict[str, Any]) -> dict[str, Any]:
 
 def parse_item(item: Any, *, with_progress: bool) -> WatchItem | None:
     """Turn a title into an item, None for matches, channels and the like."""
-    kind = _dig(item, "type")
-    item_id = _dig(item, "id")
+    kind = dig(item, "type")
+    item_id = dig(item, "id")
     if kind not in KINDS or not item_id:
         return None
 
@@ -188,25 +171,24 @@ def parse_item(item: Any, *, with_progress: bool) -> WatchItem | None:
     metadata = playable.get("canonicalMetadata")
     title = item.get("title")
     if kind == "Episode":
-        title = _dig(metadata, "showTitle") or item.get("showTitle") or title
+        title = dig(metadata, "showTitle") or item.get("showTitle") or title
     elif kind == "Movie":
-        title = title or _dig(metadata, "movieTitle")
+        title = title or dig(metadata, "movieTitle")
 
     episode = progress = minutes_left = None
     if with_progress:
         if kind != "Movie":
-            season, number = (
-                _number(item.get(name) or _dig(metadata, name))
+            season, episode_number = (
+                item.get(name) or dig(metadata, name)
                 for name in ("seasonNumber", "episodeNumber")
             )
-            code = f"S{season}:E{number}" if season and number else ""
             name = item.get("title") if kind == "Episode" else None
-            episode = " ".join(str(part) for part in (code, name) if part) or None
+            episode = episode_label(season, episode_number, name)
         event = playable.get("playEvent")
         # Without an event, Apple doesn't know how far someone is
-        total = _number(_dig(event, "mediaLengthInSeconds"))
-        if total and not _dig(event, "isDone"):
-            position = min(_number(_dig(event, "playCursorInSeconds")), total)
+        total = number(dig(event, "mediaLengthInSeconds"))
+        if total and not dig(event, "isDone"):
+            position = min(number(dig(event, "playCursorInSeconds")), total)
             progress = round(100 * position / total)
             minutes_left = round((total - position) / 60)
 
@@ -232,23 +214,10 @@ def parse_item(item: Any, *, with_progress: bool) -> WatchItem | None:
     )
 
 
-def _not_started(item: WatchItem) -> bool:
-    """Tell if nothing was watched yet of a series in Continue Watching.
-
-    The first episode of a later season is the next one to watch, so that isn't one.
-    """
-    return item.progress == 0 and (item.episode or "").split(" ")[0] == "S1:E1"
-
-
 # --- Provider ----------------------------------------------------------------
 
 
-def create_session(hass: HomeAssistant) -> aiohttp.ClientSession:
-    """Create a session that keeps Apple's cookies out of the shared one."""
-    return async_create_clientsession(hass, cookie_jar=aiohttp.DummyCookieJar())
-
-
-class AppleTvProvider(Provider):
+class AppleTvProvider(WebProvider):
     """Apple TV, read with the session of one account."""
 
     key = "apple_tv"
@@ -257,8 +226,8 @@ class AppleTvProvider(Provider):
     tv_app = "TV"
     tv_select = True
     wikidata_properties: ClassVar = {"movie": "P9586", "show": "P9751"}
-    # A private website: keep the number of visits low
-    update_interval = timedelta(minutes=30)
+    credentials = CONF_TOKEN
+    has_profiles = False
 
     def __init__(
         self,
@@ -268,16 +237,24 @@ class AppleTvProvider(Provider):
         run_in_executor: Callable[..., Awaitable[Any]],
     ) -> None:
         """Initialize the provider. The country is that of the Apple Account."""
-        self._session = session
+        super().__init__(session)
         self._token = token
         self._country = country.lower()
         self._run = run_in_executor
         self._contexts: Counter[str] = Counter()
-        self._not_started = 0
 
-    async def async_check(self) -> None:
-        """Raise an error when the lists can't be read with this token."""
-        await self._sign_in()
+    @override
+    @classmethod
+    def create(cls, hass: HomeAssistant, data: Mapping[str, Any]) -> Self:
+        """Create the provider with the data of a config entry."""
+        return cls(
+            plain_session(hass),
+            data[CONF_TOKEN],
+            data[CONF_COUNTRY],
+            hass.async_add_executor_job,
+        )
+
+    parse_credentials = staticmethod(parse_token)
 
     @override
     def tv_url(self, item: WatchItem) -> str | None:
@@ -288,15 +265,12 @@ class AppleTvProvider(Provider):
         """Read Continue Watching and the watchlist."""
         config = await self._sign_in()
         up_next = await self._shelf(config, UP_NEXT)
-        self._contexts = Counter(str(_dig(item, "context")) for item in up_next)
-        watching = self._parse(
-            [item for item in up_next if _dig(item, "context") != ON_WATCHLIST],
-            with_progress=True,
-        )
-        started = [item for item in watching if not _not_started(item)]
-        self._not_started = len(watching) - len(started)
+        self._contexts = Counter(str(dig(item, "context")) for item in up_next)
         return WatchData(
-            continue_watching=started,
+            continue_watching=self._parse(
+                [item for item in up_next if dig(item, "context") != ON_WATCHLIST],
+                with_progress=True,
+            ),
             watchlist=self._parse(
                 await self._shelf(config, WATCHLIST), with_progress=False
             ),
@@ -307,7 +281,6 @@ class AppleTvProvider(Provider):
         return {
             "country": self._country,
             "up_next": dict(self._contexts),
-            "not_started": self._not_started,
         }
 
     async def _sign_in(self) -> SiteConfig:
@@ -335,7 +308,7 @@ class AppleTvProvider(Provider):
         seen: set[str] = set()
         params: dict[str, str] = {}
         for _ in range(MAX_PAGES):
-            shelf = _dig(await self._api(config, path, params), "data", "shelf")
+            shelf = dig(await self._api(config, path, params), "data", "shelf")
             if not isinstance(shelf, dict):
                 raise ProviderError("Apple TV sent a list in an unknown form")
             # Apple leaves out "items" when the list is empty
@@ -365,28 +338,21 @@ class AppleTvProvider(Provider):
             # A redirect would take the token along to another address
             allow_redirects=False,
         )
-        try:
-            return json.loads(text)
-        except ValueError:
-            raise ProviderError("Apple TV sent no JSON") from None
+        return parse_json(self.name, text)
 
     async def _request(
         self, url: str, params: dict[str, str], headers: dict[str, str], **kwargs: Any
     ) -> str:
-        try:
-            async with self._session.get(
-                url,
-                params=params,
-                headers={"User-Agent": USER_AGENT, **headers},
-                timeout=TIMEOUT,
-                **kwargs,
-            ) as response:
-                if response.status == 401:
-                    raise ProviderAuthError("Apple TV doesn't accept the session")
-                if response.status >= 300:
-                    raise AppleTvHttpError(response.status)
-                return await response.text(errors="replace")
-        except (aiohttp.ClientError, TimeoutError) as err:
-            raise ProviderError(
-                f"Apple TV could not be reached ({type(err).__name__})"
-            ) from None
+        answer = await send(
+            self._session,
+            self.name,
+            "GET",
+            url,
+            params=params,
+            headers={"User-Agent": USER_AGENT, **headers},
+            **kwargs,
+        )
+        check_status(self.name, answer)
+        if answer.status >= 300:
+            raise HttpError(self.name, answer.status)
+        return answer.text
