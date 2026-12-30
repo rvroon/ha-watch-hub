@@ -1,3 +1,9 @@
+refresh:
+  fields:
+    config_entry_id:
+      selector:
+        config_entry:
+          integration: watch_hub
 play:
   fields:
     title:

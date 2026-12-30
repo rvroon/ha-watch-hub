@@ -8,6 +8,12 @@ const SECTIONS = [
 /* Takes the place of the watchlist when it is asked for. */
 const SEEN = { key: "seen", label: "Seen" };
 
+/* Narrow down the lists. Pressing the active one again shows everything. */
+const TYPES = [
+  { key: "movie", label: "Movies", icon: "mdi:movie", empty: "No movies here." },
+  { key: "show", label: "TV shows", icon: "mdi:television-box", empty: "No TV shows here." },
+];
+
 /* Icons of the custom-brand-icons package, by service. */
 const ICONS = {
   apple_tv: "phu:apple-tv",
@@ -28,7 +34,7 @@ const STYLE = `
   header { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; }
   h2 { margin: 0; flex: 1 1 auto; font-size: var(--ha-font-size-2xl, 24px); font-weight: 400;
        color: var(--ha-card-header-color, var(--primary-text-color)); }
-  .filters { display: flex; flex-wrap: wrap; gap: 8px; }
+  .filters, .types { display: flex; flex-wrap: wrap; gap: 8px; }
   button { font: inherit; font-size: 14px; min-height: 36px; padding: 0 14px; border-radius: 18px;
            border: 1px solid var(--divider-color); background: none;
            color: var(--primary-text-color); cursor: pointer; }
@@ -36,6 +42,18 @@ const STYLE = `
            color: var(--text-primary-color, #fff); }
   button.icon { display: grid; place-items: center; min-width: 44px; padding: 0 6px;
                 --mdc-icon-size: 30px; }
+  .top { flex: 1 1 auto; display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+  .types button { display: grid; place-items: center; min-width: 44px; padding: 0 6px; --mdc-icon-size: 22px; }
+  .types ha-icon { display: block; height: 22px; }
+  button.refresh { display: grid; place-items: center; flex: none; width: 36px; padding: 0;
+                   margin-inline-start: auto; --mdc-icon-size: 20px; }
+  .refresh ha-icon { display: block; height: 20px; }
+  .refresh[aria-busy="true"] { cursor: default; }
+  .refresh[aria-busy="true"] ha-icon { animation: spin 1s linear infinite; }
+  @keyframes spin { to { transform: rotate(360deg); } }
+  @media (prefers-reduced-motion: reduce) {
+    .refresh[aria-busy="true"] ha-icon { animation: none; opacity: 0.5; }
+  }
   h3 { margin: 20px 0 10px; font-size: 16px; font-weight: 500; color: var(--primary-text-color); }
   h3 span { color: var(--secondary-text-color); font-weight: 400; margin-inline-start: 4px; }
   p { margin: 0; color: var(--secondary-text-color); }
@@ -160,6 +178,8 @@ class WatchHubCard extends HTMLElement {
     this.attachShadow({ mode: "open" });
     this._services = null;
     this._filter = null;
+    this._type = null;
+    this._refreshing = false;
     this._showSeen = false;
     this._signed = new Map();
   }
@@ -280,6 +300,50 @@ class WatchHubCard extends HTMLElement {
       }
     });
     return button;
+  }
+
+  /* Reads the lists of every service again. What changed arrives by itself. */
+  _refreshButton() {
+    const label = this._refreshing ? "Refreshing…" : "Refresh the lists";
+    const button = el(
+      "button",
+      { type: "button", className: "refresh", title: label, ariaLabel: label },
+      el("ha-icon", { icon: "mdi:sync", ariaHidden: "true" }),
+    );
+    // Not disabled, as that would take the focus away
+    button.setAttribute("aria-busy", String(this._refreshing));
+    button.addEventListener("click", async () => {
+      if (this._refreshing) return;
+      this._refreshing = true;
+      this._render();
+      try {
+        await this._hass.callService("watch_hub", "refresh", {}, undefined, false);
+      } catch (error) {
+        this._notify(error?.message || "Couldn't refresh the lists.");
+      }
+      this._refreshing = false;
+      this._render();
+    });
+    return button;
+  }
+
+  _typeButtons() {
+    const group = el("div", { className: "types", role: "group", ariaLabel: "Type" });
+    for (const { key, label, icon } of TYPES) {
+      const button = el(
+        "button",
+        { type: "button", title: label, ariaLabel: label },
+        el("ha-icon", { icon, ariaHidden: "true" }),
+      );
+      button.setAttribute("aria-pressed", String(this._type === key));
+      button.addEventListener("click", () => {
+        this._type = this._type === key ? null : key;
+        this._render();
+        this.shadowRoot.querySelectorAll(".types button")[TYPES.findIndex((type) => type.key === key)]?.focus();
+      });
+      group.append(button);
+    }
+    return group;
   }
 
   _notify(message) {
@@ -427,10 +491,34 @@ class WatchHubCard extends HTMLElement {
     const scroll = this.shadowRoot.querySelector(".row")?.scrollLeft;
     const services = this._services || [];
     if (!services.some(({ entry_id: id }) => id === this._filter)) this._filter = null;
-    const active = services.filter(({ entry_id: id }) => !this._filter || id === this._filter);
+    const sections = SECTIONS.filter(({ key }) => ["both", key].includes(this._config.show));
+    const keys = sections.flatMap(({ key }) => (key === "watchlist" ? [key, SEEN.key] : [key]));
+    const types = new Set(
+      services.flatMap((service) => keys.flatMap((key) => (service[key] || []).map(({ type }) => type))),
+    );
+    // Without both types there is nothing to choose
+    const canFilterType = TYPES.every(({ key }) => types.has(key));
+    if (!canFilterType) this._type = null;
+    const type = TYPES.find(({ key }) => key === this._type);
+    const active = services
+      .filter(({ entry_id: id }) => !this._filter || id === this._filter)
+      .map((service) => {
+        if (!type) return service;
+        const lists = keys.map((key) => [key, (service[key] || []).filter((item) => item.type === type.key)]);
+        return { ...service, ...Object.fromEntries(lists) };
+      });
 
+    const refreshFocused = this.shadowRoot.activeElement?.classList.contains("refresh");
     const header = el("header");
-    if (this._config.title) header.append(el("h2", { textContent: this._config.title }));
+    header.append(
+      el(
+        "div",
+        { className: "top" },
+        this._config.title && el("h2", { textContent: this._config.title }),
+        services.length && !this._error && this._refreshButton(),
+      ),
+    );
+    if (canFilterType) header.append(this._typeButtons());
     if (services.length > 1) {
       const button = (id, name, icon) => {
         const node = el("button", { type: "button" }, icon || name);
@@ -469,16 +557,16 @@ class WatchHubCard extends HTMLElement {
         notice(`Couldn't update ${stale.join(", ")}. Showing the last known lists.`);
       }
       if (!active.some(({ seen }) => seen?.length)) this._showSeen = false;
-      for (const section of SECTIONS) {
-        if (["both", section.key].includes(this._config.show)) {
-          const shown = section.key === "watchlist" && this._showSeen ? SEEN : section;
-          card.append(this._section(shown, active, services.length > 1));
-        }
+      for (const section of sections) {
+        const shown = section.key === "watchlist" && this._showSeen ? SEEN : section;
+        const { empty } = type || section;
+        card.append(this._section({ ...shown, empty }, active, services.length > 1));
       }
     }
     this.shadowRoot.replaceChildren(el("style", { textContent: STYLE }), card);
     const row = this.shadowRoot.querySelector(".row");
     if (row && scroll) row.scrollLeft = scroll;
+    if (refreshFocused) this.shadowRoot.querySelector(".refresh")?.focus();
   }
 }
 

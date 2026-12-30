@@ -6,6 +6,7 @@
     }
   },
   "services": {
+    "refresh": { "service": "mdi:refresh" },
     "play": { "service": "mdi:play" },
     "mark_seen": { "service": "mdi:check" },
     "unmark_seen": { "service": "mdi:undo" }
