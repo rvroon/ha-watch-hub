@@ -170,8 +170,9 @@ Netflix cookies above. When Videoland ends the session, Home Assistant asks for 
 ones.
 
 Continue watching is the row **Verder kijken** of Videoland's home page, so it also
-has the next episode of a series you're watching. Videoland tells the number of an
-episode but not its season. Watch Hub reads up to 80 titles of the watchlist.
+has the next episode of a series you're watching. Videoland adds series you haven't
+started: Watch Hub leaves out those at 0% of the first episode of the first season.
+Videoland tells the number of an episode but not its season. Watch Hub reads up to 80 titles of the watchlist.
 
 If a list is wrong or empty, download the diagnostics of the Videoland entry. They
 count the rows and titles Watch Hub found, without naming them.

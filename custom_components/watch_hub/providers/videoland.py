@@ -14,6 +14,7 @@ import asyncio
 import hashlib
 import json
 import logging
+import re
 import uuid
 from collections import Counter
 from dataclasses import dataclass, replace
@@ -168,6 +169,47 @@ def feed_items(page: Any, feed: str) -> list[dict[str, Any]]:
     return next((items for name, items in _blocks(page) if name == feed), [])
 
 
+def _unstarted_first_episode(item: dict[str, Any]) -> tuple[str, str] | None:
+    """Return the ids of the program and the video, None for anything else.
+
+    It can be the first episode of any season: the entry doesn't tell which.
+    """
+    content = _dig(item, "itemContent")
+    target = _dig(content, "action", "target", "value_layout")
+    program_id, video_id = _dig(target, "parent", "id"), _dig(target, "id")
+    if (
+        _dig(target, "type") == "video"
+        and program_id
+        and video_id
+        and _dig(content, "progress") == 0
+        and str(_dig(content, "extraTitle") or "").startswith("1. ")
+    ):
+        return str(program_id), str(video_id)
+    return None
+
+
+def in_first_season(page: Any, video_id: str) -> bool:
+    """Tell from the page of a program if a video is in its first season.
+
+    Says no when that isn't certain.
+    """
+    seasons: list[tuple[int | None, set[str]]] = []
+    for block in _dicts(_dig(page, "blocks")):
+        items = _dicts(_dig(block, "content", "items"))
+        if any(_feed(item) == SEASON_FEED for item in items):
+            number = re.search(r"\d+", str(_dig(block, "content", "title", "long")))
+            path = ("itemContent", "action", "target", "value_layout", "id")
+            ids = {str(_dig(item, *path)) for item in items}
+            seasons.append((int(number[0]) if number else None, ids))
+    if len(seasons) < 2:
+        return True
+    numbers = [number for number, _ in seasons if number is not None]
+    if len(numbers) < len(seasons):
+        return False
+    first = min(numbers)
+    return any(number == first and video_id in ids for number, ids in seasons)
+
+
 def _minutes(text: Any) -> int | None:
     """Read a duration such as "47min" or "1uur05min"."""
     hours, separator, minutes = str(text or "").replace(" ", "").rpartition("uur")
@@ -263,6 +305,9 @@ class VideolandProvider(Provider):
         # "movie" or "show" by the id of a program, to look each up only once
         self._types: dict[str, str] = {}
         self._types_unknown = 0
+        # Whether a video is the very first episode of a series, by its id
+        self._first_episodes: dict[str, bool] = {}
+        self._not_started = 0
         self._blocks_seen: dict[str, list[str]] = {}
 
     async def async_get_profiles(self) -> list[Profile]:
@@ -297,6 +342,7 @@ class VideolandProvider(Provider):
             "blocks": self._blocks_seen,
             "types": dict(Counter(self._types.values())),
             "types_unknown": self._types_unknown,
+            "not_started": self._not_started,
         }
 
     async def _fetch(self) -> WatchData:
@@ -306,7 +352,11 @@ class VideolandProvider(Provider):
             name: [f"{feed}: {len(items)}" for feed, items in _blocks(page)]
             for name, page in (("watchlist", watchlist_page), ("home", home_page))
         }
-        continue_watching = self._parse(feed_items(home_page, CONTINUE_WATCHING_FEED))
+        continue_watching = self._parse(
+            await self._without_not_started(
+                feed_items(home_page, CONTINUE_WATCHING_FEED)
+            )
+        )
         for item in continue_watching:
             if item.type == "movie":
                 self._types[item.id] = "movie"
@@ -324,6 +374,45 @@ class VideolandProvider(Provider):
             if watch_item := parse_item(item):
                 parsed.setdefault(watch_item.id, watch_item)
         return list(parsed.values())
+
+    async def _without_not_started(
+        self, items: list[dict[str, Any]]
+    ) -> list[dict[str, Any]]:
+        """Leave out series of which nothing was watched yet.
+
+        Videoland mixes them with what is being watched. The first episode of a later
+        season stays, as that is the next one to watch.
+        """
+        candidates = {
+            ids[1]: ids[0] for item in items if (ids := _unstarted_first_episode(item))
+        }
+        lookups = asyncio.Semaphore(PARALLEL_LOOKUPS)
+
+        async def look_up(video_id: str, program_id: str) -> None:
+            async with lookups:
+                try:
+                    page = await self._page(f"program/{program_id}", 1)
+                except ProviderError as err:
+                    # The title stays on the list. The next update tries again.
+                    _LOGGER.debug("The season of a title wasn't found: %s", err)
+                    return
+            self._first_episodes[video_id] = in_first_season(page, video_id)
+
+        await asyncio.gather(
+            *(
+                look_up(video_id, program_id)
+                for video_id, program_id in candidates.items()
+                if video_id not in self._first_episodes
+            )
+        )
+        started = [
+            item
+            for item in items
+            if not (ids := _unstarted_first_episode(item))
+            or not self._first_episodes.get(ids[1])
+        ]
+        self._not_started = len(items) - len(started)
+        return started
 
     async def _with_types(self, items: list[WatchItem]) -> list[WatchItem]:
         """Tell the films on the watchlist from the series."""

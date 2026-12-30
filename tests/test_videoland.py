@@ -300,6 +300,65 @@ async def test_failed_type_lookup_is_tried_again(entry, fake):
     assert entry.runtime_data.data.watchlist[0].type == "movie"
 
 
+def season(name, *clips):
+    items = [
+        entry_of("Episode", {"type": "video", "id": f"clip_{clip}"}, vl.SEASON_FEED)
+        for clip in clips
+    ]
+    return {"content": {"title": {"long": name}, "items": items}}
+
+
+@pytest.mark.parametrize(
+    ("blocks", "expected"),
+    [
+        ([season("Seizoen 1", 50, 51)], True),
+        ([TRAILERS], True),
+        ([season("Seizoen 1", 50), season("Seizoen 2", 60)], True),
+        # Videoland can list the last season first, and not have the oldest ones
+        ([season("Seizoen 4", 60), season("Seizoen 3", 50)], True),
+        ([season("Seizoen 1", 40), season("Seizoen 2", 50)], False),
+        ([season("Seizoen 1", 40), season("Seizoen 2", 60)], False),
+        ([season("Seizoen 1", 50), season("Specials", 60)], False),
+    ],
+)
+def test_first_season(blocks, expected):
+    assert vl.in_first_season({"blocks": blocks}, "clip_50") is expected
+
+
+async def test_series_that_were_not_started_are_left_out(hass, entry, fake):
+    fake.pages["alias/home"] = [
+        block(
+            video("50", "5", "Unstarted", "1. Start", 0, "40min"),
+            video("61", "6", "Next season", "1. Return", 0, "40min"),
+            video("70", "7", "Next episode", "2. More", 0, "40min"),
+            video("80", "8", "Started", "1. Start", 1, "40min"),
+            video("90", "9", "Film", None, 0, "40min"),
+            video("100", "10", "Unknown", "1. Start", 0, "40min"),
+        )
+    ]
+    fake.pages["program/5"] = [season("Seizoen 1", 50)]
+    fake.pages["program/6"] = [season("Seizoen 1", 60), season("Seizoen 2", 61)]
+    fake.broken = {"program/10"}
+    before = len(fake.requests)
+    await entry.runtime_data.async_refresh()
+    titles = [item.title for item in entry.runtime_data.data.continue_watching]
+    assert titles == ["Next season", "Next episode", "Started", "Film", "Unknown"]
+    # Only what can be a first episode is looked up
+    looked_up = {r for r in fake.requests[before:] if r.startswith("program/")}
+    assert looked_up == {"program/5", "program/6", "program/10"}
+    details = await async_get_config_entry_diagnostics(hass, entry)
+    assert details["details"]["not_started"] == 1
+
+    # And only once, unless it failed
+    fake.pages["program/10"] = [season("Seizoen 1", 100)]
+    fake.broken = set()
+    before = len(fake.requests)
+    await entry.runtime_data.async_refresh()
+    assert len(entry.runtime_data.data.continue_watching) == 4
+    looked_up = [r for r in fake.requests[before:] if r.startswith("program/")]
+    assert looked_up == ["program/10"]
+
+
 async def test_empty_lists(entry, fake):
     fake.pages["frontspace/bookmarks"] = []
     fake.pages["alias/home"] = []
