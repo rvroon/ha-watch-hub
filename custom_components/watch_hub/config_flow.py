@@ -31,7 +31,6 @@ from .const import (
 )
 from .imdb import NAME as IMDB_NAME
 from .imdb import SERVICE as IMDB_SERVICE
-from .imdb import InvalidKeyError, LookupFailed, Tmdb
 from .providers import apple_tv, prime_video
 from .providers import max as max_provider
 from .providers.apple_tv import AppleTvProvider
@@ -51,6 +50,7 @@ from .providers.skyshowtime import Profile as SkyProfile
 from .providers.skyshowtime import SkyShowtimeProvider
 from .providers.skyshowtime import create_session as create_sky_session
 from .providers.skyshowtime import parse_cookies as parse_sky_cookies
+from .tmdb import InvalidKeyError, LookupFailed, Tmdb
 
 _LOGGER = logging.getLogger(__name__)
 

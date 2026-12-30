@@ -15,6 +15,7 @@ from .const import CONF_SERVICE, DOMAIN, SIGNAL_UPDATED
 from .imdb import DATA_IMDB, SERVICE, InvalidKeyError
 from .providers import create_provider
 from .providers.base import ProviderAuthError, ProviderError, WatchData
+from .seen import DATA_SEEN
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -37,6 +38,7 @@ class WatchHubCoordinator(DataUpdateCoordinator[WatchData]):
             update_interval=self.provider.update_interval,
             always_update=False,
         )
+        self.seen = hass.data[DATA_SEEN]
         # The lists as the service sent them, without ratings
         self._lists = WatchData()
         self._rating = False
@@ -58,23 +60,44 @@ class WatchHubCoordinator(DataUpdateCoordinator[WatchData]):
 
         # Looking up new titles takes a while, so the lists don't wait for it
         self.async_start_rating()
-        return self._with_ratings()
+        self.seen.async_update_lists(self.config_entry.entry_id, self._with_ratings())
+        return self._to_show()
 
     def _with_ratings(self) -> WatchData:
         imdb = self.hass.data.get(DATA_IMDB)
         return imdb.apply(self._lists, self.provider) if imdb else self._lists
 
+    def _to_show(self) -> WatchData:
+        return self.seen.apply(self.config_entry.entry_id, self._with_ratings())
+
     @callback
-    def async_show_ratings(self) -> None:
-        """Show the ratings that are known, or none when they are turned off."""
+    def async_set_seen(self, item_id: str, seen: bool) -> None:
+        """Mark a title on the watchlist as seen, or put it back.
+
+        Raises KeyError when the title isn't on the watchlist.
+        """
         data = self._with_ratings()
+        item = {item.id: item for item in data.watchlist}[item_id]
+        entry_id = self.config_entry.entry_id
+        if seen:
+            self.seen.mark(entry_id, item, data)
+            # Notes the last episode, to know later which ones are new
+            self.async_start_rating()
+        else:
+            self.seen.unmark(entry_id, item_id)
+        self.async_show()
+
+    @callback
+    def async_show(self) -> None:
+        """Show what is known by now about ratings and seen titles."""
+        data = self._to_show()
         if data != self.data:
             self.data = data
             self.async_update_listeners()
 
     @callback
     def async_start_rating(self) -> None:
-        """Look up the titles on IMDb in the background."""
+        """Look up ratings and new episodes in the background."""
         if DATA_IMDB in self.hass.data and not self._rating:
             self._rating = True
             self.config_entry.async_create_background_task(
@@ -85,13 +108,16 @@ class WatchHubCoordinator(DataUpdateCoordinator[WatchData]):
         try:
             if imdb := self.hass.data.get(DATA_IMDB):
                 await imdb.async_update(self._lists, self.provider)
+                await self.seen.async_check(
+                    self.config_entry.entry_id, self._with_ratings(), imdb.tmdb
+                )
         except InvalidKeyError:
             for entry in self.hass.config_entries.async_loaded_entries(DOMAIN):
                 if entry.data[CONF_SERVICE] == SERVICE:
                     entry.async_start_reauth(self.hass)
         finally:
             self._rating = False
-        self.async_show_ratings()
+        self.async_show()
 
     @callback
     def async_notify_cards(self) -> None:
@@ -108,6 +134,7 @@ class WatchHubCoordinator(DataUpdateCoordinator[WatchData]):
             "available": self.last_update_success,
             "continue_watching": [item.as_dict() for item in data.continue_watching],
             "watchlist": [item.as_dict() for item in data.watchlist],
+            "seen": [item.as_dict() for item in data.seen],
         }
 
 

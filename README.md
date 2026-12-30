@@ -122,7 +122,7 @@ Assistant asks for the cookies again.
 
 A note on the watchlist: SkyShowtime doesn't mark which titles you've finished,
 so a series you fully watched stays on the list until you remove it in the
-SkyShowtime app. Watch Hub can't filter those out.
+SkyShowtime app, or [mark it as seen](#seen-titles) in Watch Hub.
 
 ## HBO Max
 
@@ -178,6 +178,35 @@ from IMDb once a day, for personal and non-commercial use.
 If many ratings are missing, download the diagnostics of a service. They count how
 many titles have a year, were found and have a rating, without naming them.
 
+## Seen titles
+
+Most services leave a series on the watchlist after you've watched all of it. Select
+the check mark on a title in the card to keep it off the watchlist in Watch Hub. The
+list at the service doesn't change.
+
+A film stays away until you put it back. A series returns by itself when:
+
+- a new episode has aired, according to TMDB. Watch Hub asks once a day. This needs
+  [IMDb ratings](#imdb-ratings), which has the TMDB key, and a title that was found
+  on IMDb;
+- another episode of it is in Continue watching.
+
+An episode can air before your service has it, so a series may return a little early.
+A service that lists each season on its own, like Prime Video, has each season marked
+on its own: a new season doesn't bring back the one you've seen.
+
+**Seen** above the watchlist shows what you marked, to put titles back. When you remove
+a title from the watchlist of the service, Watch Hub forgets that you marked it. What
+you mark counts for everyone who uses your Home Assistant.
+
+Automations can use the actions `watch_hub.mark_seen` and `watch_hub.unmark_seen`:
+
+```yaml
+action: watch_hub.mark_seen
+data:
+  title: Severance
+```
+
 ## Card
 
 ```yaml
@@ -202,7 +231,8 @@ separately. Without them the card shows the names.
 ## Sensors
 
 Each service has a **Continue watching** and a **Watchlist** sensor. The state is
-the number of titles, and the `titles` attribute holds the first 10. The lists
+the number of titles, without [the ones you've seen](#seen-titles), and the `titles`
+attribute holds the first 10. The lists
 refresh every 15 minutes, or 30 for every service except Plex; use the `homeassistant.update_entity` action on one of
 the sensors to refresh sooner.
 
