@@ -91,9 +91,11 @@ def register_images(media: Any, cache: dict[str, str]) -> None:
 def watchlist_item(media: Any) -> WatchItem:
     """Turn a title of the watchlist, which lives on plex.tv, into an item."""
     thumb = str(media.thumb or "")
-    key = quote(f"/library/metadata/{media.ratingKey}", safe="")
+    # On plex.tv it isn't a number, and plexapi makes nan of every key like that
+    rating_key = _attribute(media, "ratingKey") or str(media.ratingKey)
+    key = quote(f"/library/metadata/{rating_key}", safe="")
     return WatchItem(
-        id=str(media.ratingKey),
+        id=rating_key,
         title=media.title,
         type=media.type,
         year=release_year(_attribute(media, "year")),
