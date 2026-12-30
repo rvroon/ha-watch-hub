@@ -1,5 +1,21 @@
 # Third-party notices
 
+## Max (HBO Max)
+
+How Max links a device and signs its requests, which endpoints it reads the
+lists from, and the client id and project id its apps use, were learned from the
+Kodi add-on [slyguy.addons](https://github.com/matthuisman/slyguy.addons)
+(GPL-3.0). Only those facts are used; none of its code is copied, so this project
+stays under its own MIT license. The HMAC signing key is not embedded here: Max
+hands it out at runtime, the same to every device.
+
+## Prime Video
+
+Where Prime Video's website keeps its page data and profiles was learned from the
+Kodi add-on [plugin.video.amazon-test](https://github.com/Sandmann79/xbmc)
+(GPL-3.0), the rest from the website itself. Only those facts are used; none of
+the add-on's code is copied, so this project stays under its own MIT license.
+
 ## SkyShowtime
 
 How SkyShowtime's website signs its requests, which endpoints it reads the lists

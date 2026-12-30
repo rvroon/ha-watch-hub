@@ -6,6 +6,7 @@ CONF_SERVICE = "service"
 CONF_SERVER_ID = "server_id"
 CONF_COOKIES = "cookies"
 CONF_PROFILE_ID = "profile_id"
+CONF_DEVICE_ID = "device_id"
 
 SIGNAL_UPDATED = f"{DOMAIN}_updated"
 

@@ -12,12 +12,21 @@ from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import CONF_COUNTRY, CONF_TOKEN
 from homeassistant.core import HomeAssistant
 
-from ..const import CONF_COOKIES, CONF_PROFILE_ID, CONF_SERVER_ID, CONF_SERVICE
-from . import apple_tv, skyshowtime
+from ..const import (
+    CONF_COOKIES,
+    CONF_DEVICE_ID,
+    CONF_PROFILE_ID,
+    CONF_SERVER_ID,
+    CONF_SERVICE,
+)
+from . import apple_tv, prime_video, skyshowtime
+from . import max as max_provider
 from .apple_tv import AppleTvProvider
 from .base import Provider
+from .max import MaxProvider
 from .netflix import NetflixProvider, create_session
 from .plex import PlexProvider
+from .prime_video import PrimeVideoProvider
 from .skyshowtime import SkyShowtimeProvider
 
 
@@ -40,6 +49,26 @@ def _netflix(hass: HomeAssistant, entry: ConfigEntry) -> Provider:
     )
 
 
+def _hbo_max(hass: HomeAssistant, entry: ConfigEntry) -> Provider:
+    return MaxProvider(
+        max_provider.create_session(hass),
+        entry.data[CONF_TOKEN],
+        entry.data[CONF_DEVICE_ID],
+        entry.data[CONF_PROFILE_ID],
+        hass.async_add_executor_job,
+    )
+
+
+def _prime_video(hass: HomeAssistant, entry: ConfigEntry) -> Provider:
+    cookies = entry.data[CONF_COOKIES]
+    return PrimeVideoProvider(
+        prime_video.create_session(hass, cookies),
+        cookies,
+        entry.data[CONF_PROFILE_ID],
+        hass.async_add_executor_job,
+    )
+
+
 def _skyshowtime(hass: HomeAssistant, entry: ConfigEntry) -> Provider:
     return SkyShowtimeProvider(
         skyshowtime.create_session(hass),
@@ -52,7 +81,9 @@ def _skyshowtime(hass: HomeAssistant, entry: ConfigEntry) -> Provider:
 
 PROVIDERS: dict[str, Callable[[HomeAssistant, ConfigEntry], Provider]] = {
     AppleTvProvider.key: _apple_tv,
+    MaxProvider.key: _hbo_max,
     NetflixProvider.key: _netflix,
+    PrimeVideoProvider.key: _prime_video,
     SkyShowtimeProvider.key: _skyshowtime,
     PlexProvider.key: lambda hass, entry: PlexProvider(
         hass, entry.data[CONF_SERVER_ID]
