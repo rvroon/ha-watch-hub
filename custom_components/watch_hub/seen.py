@@ -35,6 +35,9 @@ CHECK_EVERY = 24 * 60 * 60
 # Continue Watching can be this far behind when a title is marked as seen, so a
 # change right after it says nothing about new episodes
 SETTLE_TIME = 60 * 60
+# Services sometimes leave a title out for a while. One that stays away was taken
+# off the watchlist, and should show up when it is added again.
+FORGET_AFTER = 6 * 60 * 60
 PARALLEL_CHECKS = 5
 SAVE_DELAY = 1
 
@@ -72,6 +75,7 @@ class SeenTitles:
         # - aired: the date of the last episode at the time, once it is known
         # - show_id: the id on TMDB, once it is known
         # - checked: when TMDB was last asked for new episodes
+        # - missing: since when it is not on the watchlist, if so
         self._entries: dict[str, dict[str, dict[str, Any]]] = {}
 
     async def async_load(self) -> None:
@@ -130,9 +134,14 @@ class SeenTitles:
         items = {item.id: item for item in data.watchlist}
         for item_id, title in list(titles.items()):
             if not (item := items.get(item_id)):
-                # When it is added to the watchlist again, it should show up
-                self.unmark(entry_id, item_id)
+                if "missing" not in title:
+                    title["missing"] = time.time()
+                    self._save()
+                elif time.time() - title["missing"] >= FORGET_AFTER:
+                    self.unmark(entry_id, item_id)
                 continue
+            if title.pop("missing", None):
+                self._save()
             episode = _episode(item, data)
             if item.type == "movie" or episode in (None, title["episode"]):
                 continue

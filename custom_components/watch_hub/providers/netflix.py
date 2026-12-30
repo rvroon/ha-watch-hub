@@ -16,33 +16,36 @@ import json
 import logging
 import re
 import time
-from collections.abc import AsyncIterator, Awaitable, Callable, Iterator
+from collections.abc import AsyncIterator, Awaitable, Callable, Iterator, Mapping
 from dataclasses import dataclass, field
-from datetime import timedelta
-from http.cookies import CookieError, SimpleCookie
-from typing import Any, ClassVar
+from typing import Any, ClassVar, Self, override
 
 import aiohttp
 from homeassistant.core import HomeAssistant
-from homeassistant.helpers.aiohttp_client import async_create_clientsession
 from yarl import URL
 
-from ..const import CONF_COOKIES
-from .base import Provider, ProviderAuthError, ProviderError, WatchData, WatchItem
+from ..const import CONF_COOKIES, CONF_PROFILE_ID
+from .base import ProviderAuthError, ProviderError, WatchData, WatchItem
 from .netflix_queries import QUERY_IDS, QUERY_VERSION, ROW_VARIABLES
+from .web import (
+    USER_AGENT,
+    HttpError,
+    Profile,
+    WebProvider,
+    check_status,
+    cookie_session,
+    dig,
+    episode_label,
+    number,
+    read_cookies,
+    send,
+)
 
 _LOGGER = logging.getLogger(__name__)
 
 BASE_URL = "https://www.netflix.com"
 BROWSE_URL = f"{BASE_URL}/browse"
 GRAPHQL_URL = "https://web.prod.cloud.netflix.com/graphql"
-TIMEOUT = aiohttp.ClientTimeout(total=30)
-
-# Netflix serves an outdated page, without the data, to browsers it doesn't know.
-USER_AGENT = (
-    "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
-    "(KHTML, like Gecko) Chrome/155.0.0.0 Safari/537.36"
-)
 
 REQUIRED_COOKIES = ("NetflixId", "SecureNetflixId")
 
@@ -102,25 +105,8 @@ _SIMPLE_ESCAPES = {
 }
 
 
-class NetflixHttpError(ProviderError):
-    """Netflix answered with an error status."""
-
-    def __init__(self, status: int) -> None:
-        """Initialize the error."""
-        super().__init__(f"Netflix answered with HTTP {status}")
-        self.status = status
-
-
 class QueryRefusedError(ProviderError):
     """Netflix doesn't accept a query with this id or these variables."""
-
-
-@dataclass(slots=True)
-class Profile:
-    """A Netflix profile."""
-
-    id: str
-    name: str
 
 
 @dataclass(slots=True)
@@ -153,20 +139,7 @@ def parse_cookies(text: str) -> dict[str, str]:
 
     Raises ValueError when the two cookies that hold the sign-in are missing.
     """
-    text = text.strip()
-    cookies: dict[str, str] = {}
-    if text.startswith("["):
-        try:
-            cookies = {str(c["name"]): str(c["value"]) for c in json.loads(text)}
-        except (KeyError, TypeError) as err:
-            raise ValueError("Not a cookie export") from err
-    else:
-        if text.lower().startswith("cookie:"):
-            text = text[7:]
-        for part in text.replace("\n", ";").split(";"):
-            name, separator, value = part.strip().partition("=")
-            if separator:
-                cookies[name.strip()] = value.strip()
+    cookies = read_cookies(text)
     if not all(cookies.get(name) for name in REQUIRED_COOKIES):
         raise ValueError("Sign-in cookies are missing")
     # Consent and tracking cookies have no use here
@@ -178,26 +151,8 @@ def parse_cookies(text: str) -> dict[str, str]:
 def create_session(
     hass: HomeAssistant, cookies: dict[str, str]
 ) -> aiohttp.ClientSession:
-    """Create a session of its own, so the cookies stay out of the shared one."""
-    jar = aiohttp.CookieJar(quote_cookie=False)
-    for name, value in cookies.items():
-        cookie: SimpleCookie = SimpleCookie()
-        try:
-            cookie[name] = value
-        except CookieError:
-            continue
-        # The jar only sends them to netflix.com and its subdomains, over https
-        cookie[name]["domain"] = "netflix.com"
-        cookie[name]["path"] = "/"
-        cookie[name]["secure"] = True
-        jar.update_cookies(cookie, URL(BASE_URL))
-    return async_create_clientsession(
-        hass,
-        cookie_jar=jar,
-        # Netflix sends longer headers than aiohttp accepts by default
-        max_line_size=32768,
-        max_field_size=32768,
-    )
+    """Create a session that holds the cookies."""
+    return cookie_session(hass, cookies, "netflix.com")
 
 
 # --- Page parsing ------------------------------------------------------------
@@ -233,12 +188,6 @@ def decode_js_string(text: str) -> str:
     return decoded.encode("utf-16", "surrogatepass").decode("utf-16", "replace")
 
 
-def _dig(value: Any, *path: str) -> Any:
-    for key in path:
-        value = value.get(key) if isinstance(value, dict) else None
-    return value
-
-
 def parse_browse_page(html: str) -> BrowsePage:
     """Read the session and the first rows from the browse page."""
     if not (match := _CONTEXT_RE.search(html)):
@@ -249,29 +198,29 @@ def parse_browse_page(html: str) -> BrowsePage:
     except ValueError:
         raise ProviderError("The Netflix page could not be read") from None
 
-    models = _dig(context, "models") or {}
-    user = _dig(models, "userInfo", "data") or {}
+    models = dig(context, "models") or {}
+    user = dig(models, "userInfo", "data") or {}
     status = user.get("membershipStatus")
     if status == "ANONYMOUS":
         raise ProviderAuthError("Netflix has signed this session out")
     if status != "CURRENT_MEMBER":
         raise ProviderError(f"Netflix membership status is {status}")
 
-    cache = _dig(models, "graphql", "data") or {}
+    cache = dig(models, "graphql", "data") or {}
     if not cache and (match := _GRAPHQL_RE.search(html)):
         try:
-            cache = _dig(json.loads(decode_js_string(match.group(1))), "data") or {}
+            cache = dig(json.loads(decode_js_string(match.group(1))), "data") or {}
         except ValueError:
             raise ProviderError("The Netflix home page could not be read") from None
 
-    api = _dig(models, "services", "data", "memberapi") or {}
+    api = dig(models, "services", "data", "memberapi") or {}
     member_api = None
-    host = str(_dig(api, "hostname") or "")
+    host = str(dig(api, "hostname") or "")
     # Requests to this address carry a token
-    if _dig(api, "path") and host.endswith(".netflix.com"):
+    if dig(api, "path") and host.endswith(".netflix.com"):
         member_api = f"https://{host}{api['path'][0]}"
 
-    api_headers = _dig(models, "abContext", "data", "headers") or {}
+    api_headers = dig(models, "abContext", "data", "headers") or {}
     return BrowsePage(
         profile_id=str(user.get("userGuid") or user.get("guid") or ""),
         auth_url=str(user.get("authURL") or ""),
@@ -342,7 +291,7 @@ def _section_key(section_id: str) -> str:
         for token in tokens:
             if key := json.loads(token).get("sectionId"):
                 return str(key)
-    except (ValueError, AttributeError):
+    except ValueError, AttributeError:
         pass
     return section_id
 
@@ -380,7 +329,7 @@ def _is_my_list_by_content(row: Row) -> bool:
 
 
 def _total(row: Row) -> int:
-    return _number(_get(row.cache, row.connection, "totalCount")) or sum(
+    return number(_get(row.cache, row.connection, "totalCount")) or sum(
         1 for _ in _nodes(row.cache, row.connection)
     )
 
@@ -397,23 +346,19 @@ def _find_my_list(rows: list[Row]) -> Row | None:
     return max(candidates, key=_total, default=None)
 
 
-def _number(value: Any) -> int:
-    return int(value) if isinstance(value, int | float) and value > 0 else 0
-
-
 def _episode_label(cache: dict[str, Any], episode: Any) -> str | None:
     if not isinstance(episode, dict):
         return None
     season = _get(cache, episode, "parentSeason")
-    season_number = _number(_get(cache, season, "number"))
-    number = _number(_get(cache, episode, "number"))
-    code = f"S{season_number}:E{number}" if season_number and number else ""
-    title = _get(cache, episode, "title")
-    return " ".join(str(part) for part in (code, title) if part) or None
+    return episode_label(
+        _get(cache, season, "number"),
+        _get(cache, episode, "number"),
+        _get(cache, episode, "title"),
+    )
 
 
 def _image_url(value: Any) -> str | None:
-    url = _dig(value, "url")
+    url = dig(value, "url")
     return url if isinstance(url, str) and url.startswith("https://") else None
 
 
@@ -430,8 +375,8 @@ def parse_item(node: dict[str, Any], *, with_progress: bool) -> WatchItem | None
     progress = minutes_left = None
     if with_progress:
         playing = episode or entity
-        position = _number(_dig(playing, "bookmark", "position"))
-        if runtime := _number(playing.get("runtimeSec")):
+        position = number(dig(playing, "bookmark", "position"))
+        if runtime := number(playing.get("runtimeSec")):
             position = min(position, runtime)
             progress = round(100 * position / runtime)
             minutes_left = round((runtime - position) / 60)
@@ -455,15 +400,13 @@ def parse_item(node: dict[str, Any], *, with_progress: bool) -> WatchItem | None
 # --- Provider ----------------------------------------------------------------
 
 
-class NetflixProvider(Provider):
+class NetflixProvider(WebProvider):
     """Netflix, read with the session of one profile."""
 
     key = "netflix"
     name = "Netflix"
     tmdb_names: ClassVar = ("Netflix",)
     wikidata_properties: ClassVar = {"movie": "P1874", "show": "P1874"}
-    # A private website: keep the number of visits low
-    update_interval = timedelta(minutes=30)
 
     def __init__(
         self,
@@ -473,7 +416,7 @@ class NetflixProvider(Provider):
         run_in_executor: Callable[..., Awaitable[Any]],
     ) -> None:
         """Initialize the provider. Without a profile it keeps the active one."""
-        self._session = session
+        super().__init__(session)
         self._cookies = dict(cookies)
         self._profile_id = profile_id
         self._run = run_in_executor
@@ -482,6 +425,21 @@ class NetflixProvider(Provider):
         self._query_ids: dict[str, str] = {}
         self._rows_seen: list[dict[str, Any]] = []
 
+    @override
+    @classmethod
+    def create(cls, hass: HomeAssistant, data: Mapping[str, Any]) -> Self:
+        """Create the provider with the data of a config entry."""
+        cookies = data[CONF_COOKIES]
+        return cls(
+            create_session(hass, cookies),
+            cookies,
+            data.get(CONF_PROFILE_ID),
+            hass.async_add_executor_job,
+        )
+
+    parse_credentials = staticmethod(parse_cookies)
+
+    @override
     async def async_get_profiles(self) -> tuple[list[Profile], str]:
         """Return the profiles of the account and the id of the active one."""
         page = await self._load_browse_page()
@@ -490,7 +448,7 @@ class NetflixProvider(Provider):
         )
         profiles = [
             Profile(id=str(item["guid"]), name=str(item.get("name") or item["guid"]))
-            for item in _dig(data, "account", "profiles") or []
+            for item in dig(data, "account", "profiles") or []
             if item.get("guid")
         ]
         if not profiles:
@@ -564,20 +522,11 @@ class NetflixProvider(Provider):
 
     async def _request(self, method: str, url: str, **kwargs: Any) -> tuple[str, URL]:
         headers = {"User-Agent": USER_AGENT, **kwargs.pop("headers", {})}
-        try:
-            async with self._session.request(
-                method, url, headers=headers, timeout=TIMEOUT, **kwargs
-            ) as response:
-                if response.status == 401:
-                    raise ProviderAuthError("Netflix doesn't accept the session")
-                if response.status >= 400:
-                    raise NetflixHttpError(response.status)
-                return await response.text(errors="replace"), response.url
-        except (aiohttp.ClientError, TimeoutError) as err:
-            # "from None": the message can hold an address with a token
-            raise ProviderError(
-                f"Netflix could not be reached ({type(err).__name__})"
-            ) from None
+        answer = await send(
+            self._session, self.name, method, url, headers=headers, **kwargs
+        )
+        check_status(self.name, answer)
+        return answer.text, answer.url
 
     async def _load_browse_page(self) -> BrowsePage:
         html, url = await self._request(
@@ -666,7 +615,7 @@ class NetflixProvider(Provider):
                     },
                     headers=self._api_headers(self._page),
                 )
-            except NetflixHttpError as err:
+            except HttpError as err:
                 if err.status not in (400, 404):
                     raise
                 message = str(err)
@@ -675,10 +624,10 @@ class NetflixProvider(Provider):
                 answer = json.loads(text)
             except ValueError:
                 raise ProviderError(f"Netflix sent no JSON for {name}") from None
-            if isinstance(data := _dig(answer, "data"), dict):
+            if isinstance(data := dig(answer, "data"), dict):
                 return data
-            errors = _dig(answer, "errors") or [{}]
-            message = _dig(errors[0], "message") or message
+            errors = dig(answer, "errors") or [{}]
+            message = dig(errors[0], "message") or message
         raise QueryRefusedError(f"Netflix refused {name}: {message}")
 
     # Rows
@@ -696,11 +645,11 @@ class NetflixProvider(Provider):
         """Load the rows the website loads when scrolling."""
         page_id = cursor = None
         for value in page.cache.values():
-            if not str(_dig(value, "id")).startswith("PS_"):
+            if not str(dig(value, "id")).startswith("PS_"):
                 continue
             info = _get(page.cache, _get(page.cache, value, "sections"), "pageInfo")
-            if _dig(info, "hasNextPage"):
-                page_id, cursor = value["id"], _dig(info, "endCursor")
+            if dig(info, "hasNextPage"):
+                page_id, cursor = value["id"], dig(info, "endCursor")
                 break
 
         seen = {_section_key(row.id) for row in self._page_rows(page)}
@@ -718,15 +667,15 @@ class NetflixProvider(Provider):
                     "enableTheming": False,
                 },
             )
-            sections = _dig(data, "page", "sections") or {}
+            sections = dig(data, "page", "sections") or {}
             for section in _nodes({}, sections):
                 row = _row({}, section)
                 if row and (key := _section_key(row.id)) not in seen:
                     seen.add(key)
                     yield row
             next_cursor = (
-                _dig(sections, "pageInfo", "endCursor")
-                if _dig(sections, "pageInfo", "hasNextPage")
+                dig(sections, "pageInfo", "endCursor")
+                if dig(sections, "pageInfo", "hasNextPage")
                 else None
             )
             cursor = next_cursor if next_cursor != cursor else None
@@ -756,14 +705,14 @@ class NetflixProvider(Provider):
                     raise
                 size = smaller_size
                 continue
-            connection = _dig(data, "node", "entities") or {}
+            connection = dig(data, "node", "entities") or {}
             before = len(items)
             for node in _nodes({}, connection):
                 if item := parse_item(node, with_progress=with_progress):
                     items.setdefault(item.id, item)
             cursor = (
-                _dig(connection, "pageInfo", "endCursor")
-                if _dig(connection, "pageInfo", "hasNextPage")
+                dig(connection, "pageInfo", "endCursor")
+                if dig(connection, "pageInfo", "hasNextPage")
                 else None
             )
             if not cursor or len(items) == before:

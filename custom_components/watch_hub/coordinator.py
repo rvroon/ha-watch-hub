@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import logging
 from collections.abc import Iterator
+from dataclasses import replace
 from typing import Any, override
 
 from homeassistant.config_entries import ConfigEntry
@@ -15,7 +16,13 @@ from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, Upda
 from .const import CONF_SERVICE, DOMAIN, SIGNAL_UPDATED
 from .imdb import DATA_IMDB
 from .providers import create_provider
-from .providers.base import ProviderAuthError, ProviderError, WatchData, WatchItem
+from .providers.base import (
+    ProviderAuthError,
+    ProviderError,
+    WatchData,
+    WatchItem,
+    not_started,
+)
 from .seen import DATA_SEEN
 from .tmdb import SERVICE, InvalidKeyError
 
@@ -31,7 +38,7 @@ class WatchHubCoordinator(DataUpdateCoordinator[WatchData]):
 
     def __init__(self, hass: HomeAssistant, entry: WatchHubConfigEntry) -> None:
         """Initialize the coordinator."""
-        self.provider = create_provider(hass, entry)
+        self.provider = create_provider(hass, entry.data)
         super().__init__(
             hass,
             _LOGGER,
@@ -41,14 +48,16 @@ class WatchHubCoordinator(DataUpdateCoordinator[WatchData]):
             always_update=False,
         )
         self.seen = hass.data[DATA_SEEN]
-        # The lists as the service sent them, without ratings
+        # The lists of the service, without ratings
         self._lists = WatchData()
+        # How many series were left out, as nothing of them was watched yet
+        self.not_started = 0
         self._rating = False
 
     @override
     async def _async_update_data(self) -> WatchData:
         try:
-            self._lists = await self.provider.async_fetch()
+            lists = await self.provider.async_fetch()
         except ProviderAuthError as err:
             raise ConfigEntryAuthFailed(str(err)) from err
         except ProviderError as err:
@@ -59,6 +68,10 @@ class WatchHubCoordinator(DataUpdateCoordinator[WatchData]):
                 self.hass.config_entries.async_update_entry(
                     self.config_entry, data={**self.config_entry.data, **renewed}
                 )
+
+        watching = [i for i in lists.continue_watching if not not_started(i)]
+        self.not_started = len(lists.continue_watching) - len(watching)
+        self._lists = replace(lists, continue_watching=watching)
 
         # Looking up new titles takes a while, so the lists don't wait for it
         self.async_start_rating()

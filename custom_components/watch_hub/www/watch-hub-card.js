@@ -30,7 +30,7 @@ const iconsInstalled = () => Boolean(window.customIcons?.phu || window.customIco
 const SIGNED_FOR_SECONDS = 24 * 60 * 60;
 
 const STYLE = `
-  :host { display: block; }
+  :host { display: block; container-type: inline-size; }
   ha-card { padding: 16px; overflow: hidden; }
   header { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; }
   h2 { margin: 0; flex: 1 1 auto; font-size: var(--ha-font-size-2xl, 24px); font-weight: 400;
@@ -100,6 +100,24 @@ const STYLE = `
   .title { color: var(--primary-text-color); margin-top: 6px; font-size: 14px; line-height: 1.3; }
   .title, .detail { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .detail { font-size: 12px; line-height: 1.4; color: var(--secondary-text-color); }
+  /* By the width of the card and not of the screen, as a dashboard can have columns */
+  @container (max-width: 480px) {
+    /* All services on one line of a phone */
+    .filters.icons { flex: 1 1 100%; gap: 5px; }
+    .filters.icons button { flex: 1 1 33px; min-width: 33px; max-width: 48px; padding: 0; }
+  }
+  @container (min-width: 700px) {
+    ha-card { padding: 20px; }
+    .row { gap: 16px; }
+    .row .tile { flex-basis: 260px; }
+    .grid { gap: 20px 16px; grid-template-columns: repeat(auto-fill, minmax(128px, 1fr)); }
+    .title { font-size: 15px; }
+    .detail { font-size: 13px; }
+  }
+  @container (min-width: 1100px) {
+    .row .tile { flex-basis: 300px; }
+    .grid { grid-template-columns: repeat(auto-fill, minmax(164px, 1fr)); }
+  }
 `;
 
 const el = (tag, props = {}, ...children) => {
@@ -215,7 +233,8 @@ class WatchHubCard extends HTMLElement {
   }
 
   getGridOptions() {
-    return { columns: 12, min_columns: 6 };
+    // The whole width of a section, also when it spans more columns
+    return { columns: "full", min_columns: 6 };
   }
 
   /* The icons can load later than this card. Until then it shows the names. */
@@ -534,12 +553,14 @@ class WatchHubCard extends HTMLElement {
         });
         return node;
       };
+      const icons = services.map(({ service }) => this._icon(service));
       header.append(
         el(
           "div",
-          { className: "filters" },
+          // Names are too long to share a line on a phone
+          { className: icons.every(Boolean) ? "filters icons" : "filters" },
           button(null, "All"),
-          ...services.map((service) => button(service.entry_id, service.name, this._icon(service.service))),
+          ...services.map((service, i) => button(service.entry_id, service.name, icons[i])),
         ),
       );
     }

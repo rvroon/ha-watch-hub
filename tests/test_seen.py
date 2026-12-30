@@ -11,7 +11,7 @@ from pytest_homeassistant_custom_component.common import MockConfigEntry
 from custom_components.watch_hub.diagnostics import async_get_config_entry_diagnostics
 from custom_components.watch_hub.imdb import DATA_IMDB
 from custom_components.watch_hub.providers.base import WatchData, WatchItem
-from custom_components.watch_hub.seen import DATA_SEEN, SeenTitles
+from custom_components.watch_hub.seen import DATA_SEEN, FORGET_AFTER, SeenTitles
 from custom_components.watch_hub.tmdb import InvalidKeyError, LookupFailed, Tmdb
 
 from .conftest import episode, movie
@@ -238,13 +238,27 @@ async def test_other_season_in_continue_watching(hass, freezer):
     assert shown(seen, data) == ([], ["s1"])
 
 
-async def test_removed_at_the_service(hass):
-    """Added again, a title shows up. An empty list may be a hiccup."""
+async def test_removed_at_the_service(hass, freezer):
+    """Added again, a title shows up. A short absence may be a hiccup."""
     seen, data = SeenTitles(hass), lists(show(), show("B", "2"))
     seen.mark("e", data.watchlist[0], data)
     seen.async_update_lists("e", lists())
     assert shown(seen, data) == (["2"], ["1"])
-    seen.async_update_lists("e", lists(show("B", "2")))
+    without = lists(show("B", "2"))
+    seen.async_update_lists("e", without)
+    freezer.tick(FORGET_AFTER - 60)
+    seen.async_update_lists("e", without)
+    assert shown(seen, data) == (["2"], ["1"])
+    # Back in time, so the next time it is missing counts from the start
+    seen.async_update_lists("e", data)
+    freezer.tick(3600)
+    seen.async_update_lists("e", without)
+    assert shown(seen, data) == (["2"], ["1"])
+    freezer.tick(FORGET_AFTER)
+    # An empty list says nothing, however long it lasts
+    seen.async_update_lists("e", lists())
+    assert shown(seen, data) == (["2"], ["1"])
+    seen.async_update_lists("e", without)
     assert shown(seen, data) == (["1", "2"], [])
 
 

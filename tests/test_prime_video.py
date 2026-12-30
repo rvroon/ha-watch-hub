@@ -16,6 +16,7 @@ from yarl import URL
 from custom_components.watch_hub.diagnostics import async_get_config_entry_diagnostics
 from custom_components.watch_hub.providers import prime_video as pv
 from custom_components.watch_hub.providers.base import ProviderAuthError, ProviderError
+from custom_components.watch_hub.providers.web import HttpError
 
 SECRET = "FAKE-SECRET"
 COOKIES = {"session-id": "1-2-3", "at-main-av": f"Atza|{SECRET}", "x-main-av": '"a@b"'}
@@ -377,7 +378,7 @@ async def _offline(func, *args):
     ("status", "location", "error"),
     [
         (401, None, ProviderAuthError),
-        (503, None, ProviderError),
+        (503, None, HttpError),
         (302, "/auth-redirect", ProviderAuthError),
         (302, "/elsewhere", ProviderError),
     ],

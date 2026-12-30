@@ -476,11 +476,9 @@ async def test_both_kinds_of_key(sites, hass):
 
 def test_every_service_has_texts_and_properties():
     """Wikidata properties are for item types, and look like properties."""
-    from custom_components.watch_hub.providers import PROVIDERS, base
+    from custom_components.watch_hub.providers import PROVIDERS
 
-    known = {provider.key: provider for provider in base.Provider.__subclasses__()}
-    assert known.keys() >= PROVIDERS.keys()
-    for provider in known.values():
+    for provider in PROVIDERS.values():
         for kind, name in provider.wikidata_properties.items():
             assert kind in ("movie", "show")
             assert re.fullmatch(r"P\d+", name)

@@ -4,12 +4,14 @@ The answers are shaped like Max's: device-link login, a signing key handed out
 at runtime, and a JSON:API "my stuff" page with the two lists.
 """
 
+import asyncio
 import json
 import logging
 
 import pytest
 from aiohttp import web
 from homeassistant.config_entries import SOURCE_USER, ConfigEntryState
+from homeassistant.helpers.update_coordinator import UpdateFailed
 from pytest_homeassistant_custom_component.common import MockConfigEntry
 
 from custom_components.watch_hub.diagnostics import async_get_config_entry_diagnostics
@@ -166,6 +168,13 @@ class FakeMax:
         self.selected = PROFILE_A
         self.switches: list[str] = []
         self.requests: list[str] = []
+        self.profile_ids = [PROFILE_A, PROFILE_B]
+        self.read_as: list[str] = []
+        self.busy = self.overlapped = False
+        self.config = None
+        self.document = None
+        self.watchlist_pages = 1
+        self.next_page_works = True
 
     def _bearer(self, request):
         return request.headers.get("Authorization", "").removeprefix("Bearer ")
@@ -189,7 +198,8 @@ class FakeMax:
         self.requests.append("bootstrap")
         if self._bearer(request) in self.revoked:
             return _invalid_token()
-        return web.json_response(self._config())
+        config = self._config() if self.config is None else self.config
+        return web.json_response(config)
 
     async def decisions(self, request):
         self.requests.append("decisions")
@@ -238,8 +248,10 @@ class FakeMax:
         return web.json_response(
             {
                 "data": [
-                    {"id": PROFILE_A, "attributes": {"profileName": "Main"}},
-                    {"id": PROFILE_B, "attributes": {"profileName": "Kids"}},
+                    {"id": profile_id, "attributes": {"profileName": name}}
+                    for profile_id, name in zip(
+                        self.profile_ids, ("Main", "Kids"), strict=True
+                    )
                 ]
             }
         )
@@ -255,7 +267,34 @@ class FakeMax:
         self.requests.append("my_stuff")
         if self._bearer(request) in self.revoked:
             return _invalid_token()
-        return web.json_response(_doc())
+        self.read_as.append(self.selected)
+        self.overlapped |= self.busy
+        self.busy = True
+        await asyncio.sleep(0.01)
+        self.busy = False
+        document = _doc() if self.document is None else self.document
+        if self.watchlist_pages > 1:
+            for item in document["included"]:
+                attributes = item.get("attributes") or {}
+                if attributes.get("name") == "my-stuff-page-rail-my-list":
+                    item["meta"] = {"itemsTotalPages": self.watchlist_pages}
+        return web.json_response(document)
+
+    async def collection(self, request):
+        assert request.query["page[items.number]"] == "2"
+        if not self.next_page_works:
+            return web.Response(status=404)
+        relationships = {"items": {"data": [{"id": "ci-extra"}]}}
+        show = {"show": {"data": {"id": "show-extra"}}}
+        return web.json_response(
+            {
+                "data": {"id": "rail", "relationships": relationships},
+                "included": [
+                    {"id": "ci-extra", "relationships": show},
+                    {"id": "show-extra", "attributes": {"name": "Extra"}},
+                ],
+            }
+        )
 
 
 def _invalid_token():
@@ -277,6 +316,7 @@ async def fake(hass, socket_enabled, aiohttp_server, monkeypatch):
     app.router.add_get("/users/me/profiles", server.profiles)
     app.router.add_post("/users/me/profiles/switchProfile", server.switch_profile)
     app.router.add_get("/cms/routes/my-stuff", server.my_stuff)
+    app.router.add_get("/cms/collections/{id}", server.collection)
     started = await aiohttp_server(app)
     server.base = str(started.make_url("")).rstrip("/")
     monkeypatch.setattr(max_mod, "BOOTSTRAP_URL", server.base)
@@ -326,7 +366,7 @@ def _document():
 
 
 def _item(document, rail_name, item_index):
-    rail = document.rail(rail_name)
+    rail = document.rails()[rail_name]
     return document.related(rail, "items")[item_index]
 
 
@@ -402,6 +442,11 @@ async def test_diagnostics(hass, max_entry):
     details = await async_get_config_entry_diagnostics(hass, max_entry)
     assert details["details"] == {
         "territory": "emea",
+        "rails": [
+            "my-stuff-page-rail-continue-watching",
+            "my-stuff-page-rail-my-list",
+        ],
+        "incomplete": [],
         "lists": {
             "my-stuff-page-rail-my-list": {"show": 1, "movie": 1},
             "my-stuff-page-rail-continue-watching": {"show": 1, "movie": 1},
@@ -477,3 +522,85 @@ async def test_reauth(hass, fake, max_entry):
     await hass.async_block_till_done()
     assert max_entry.data["token"] != f"{TOKEN}-0"
     assert max_entry.state is ConfigEntryState.LOADED
+
+
+async def test_other_account_gets_a_new_code(hass, fake, max_entry):
+    fake.revoked = {f"{TOKEN}-0"}
+    await max_entry.runtime_data.async_refresh()
+    await hass.async_block_till_done()
+    (flow,) = hass.config_entries.flow.async_progress()
+    configure = hass.config_entries.flow.async_configure
+    fake.profile_ids = ["other-1", "other-2"]
+    codes = fake.requests.count("initiate")
+    result = await configure(flow["flow_id"], {})
+    assert result["errors"] == {"base": "wrong_account"}
+    assert fake.requests.count("initiate") == codes + 1
+    # The new code works with the right account
+    fake.profile_ids = [PROFILE_A, PROFILE_B]
+    result = await configure(flow["flow_id"], {})
+    assert result["reason"] == "reauth_successful"
+
+
+# Two profiles, long lists and strange answers
+
+
+async def test_two_profiles_take_turns(hass, fake, max_entry):
+    """The account has one active profile, which both entries switch."""
+    other = MockConfigEntry(
+        domain="watch_hub",
+        title="HBO Max (Kids)",
+        unique_id="hbo_max_profile-b",
+        data=_data(PROFILE_B),
+    )
+    other.add_to_hass(hass)
+    await hass.config_entries.async_setup(other.entry_id)
+    await hass.async_block_till_done()
+    for _ in range(3):
+        fake.read_as.clear()
+        await asyncio.gather(
+            max_entry.runtime_data.async_refresh(), other.runtime_data.async_refresh()
+        )
+        # What each entry read is what its own switch or check was about
+        assert sorted(fake.read_as) == [PROFILE_A, PROFILE_B]
+        assert fake.overlapped is False
+
+
+async def test_list_of_more_pages(hass, fake, max_entry):
+    fake.watchlist_pages = 2
+    await max_entry.runtime_data.async_refresh()
+    items = max_entry.runtime_data.data.watchlist
+    assert [item.id for item in items] == ["show-series", "show-movie", "show-extra"]
+
+    # The first page is better than nothing
+    fake.next_page_works = False
+    await max_entry.runtime_data.async_refresh()
+    assert max_entry.runtime_data.last_update_success
+    assert len(max_entry.runtime_data.data.watchlist) == 2
+    details = await async_get_config_entry_diagnostics(hass, max_entry)
+    assert details["details"]["incomplete"] == ["my-stuff-page-rail-my-list"]
+
+
+@pytest.mark.parametrize("answer", [{}, [], {"data": []}, {"data": None}])
+async def test_unknown_lists_keep_the_last_ones(fake, max_entry, answer):
+    fake.document = answer
+    await max_entry.runtime_data.async_refresh()
+    assert not max_entry.runtime_data.last_update_success
+    assert len(max_entry.runtime_data.data.watchlist) == 2
+
+
+async def test_empty_lists(fake, max_entry):
+    """HBO Max leaves out a list without titles."""
+    fake.document = {"data": {"id": "route", "type": "route"}, "included": []}
+    await max_entry.runtime_data.async_refresh()
+    assert max_entry.runtime_data.last_update_success
+    assert max_entry.runtime_data.data.watchlist == []
+
+
+@pytest.mark.parametrize(
+    "config", [{}, [], {"endpoints": [{}]}, {"endpoints": [{"path": "/users"}]}]
+)
+async def test_unknown_settings(fake, max_entry, config):
+    fake.config = config
+    await max_entry.runtime_data.async_refresh()
+    error = max_entry.runtime_data.last_exception
+    assert isinstance(error, UpdateFailed)

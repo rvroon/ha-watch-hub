@@ -55,7 +55,7 @@
           "profile_id": "Whose lists to show. A profile that is locked with a PIN can't be read."
         }
       },
-      "reauth_confirm": {
+      "netflix_reauth": {
         "title": "Reconnect Netflix",
         "description": "Netflix ended the session of {name}.\n\n1. Open a private browser window, sign in at netflix.com and choose your profile.\n2. Press F12, open the **Network** tab and reload the page.\n3. Select the request named `browse`. Under **Request headers**, copy the whole value of `cookie`.\n4. Paste it below, then close the private window without signing out.",
         "data": {
@@ -213,11 +213,12 @@
     "error": {
       "apple_tv_missing_token": "That isn't a media-user-token. Copy the whole value of the cookie.",
       "apple_tv_invalid_auth": "Apple doesn't accept this token. Sign in again in a private window and copy the new one.",
+      "apple_tv_wrong_account": "None of your titles are on the lists of this account, so it looks like another one. Sign in with the account you used before. To switch accounts, remove Apple TV from Watch Hub and add it again.",
       "apple_tv_cannot_connect": "Couldn't read Apple TV. The Home Assistant log has the reason.",
-      "missing_cookies": "NetflixId or SecureNetflixId is missing. Copy the whole cookie value from the browse request.",
-      "invalid_auth": "Netflix doesn't accept these cookies. Sign in again in a private window and copy new ones.",
-      "cannot_connect": "Couldn't read Netflix. The Home Assistant log has the reason.",
-      "wrong_account": "These cookies are from an account without this profile.",
+      "netflix_missing_cookies": "NetflixId or SecureNetflixId is missing. Copy the whole cookie value from the browse request.",
+      "netflix_invalid_auth": "Netflix doesn't accept these cookies. Sign in again in a private window and copy new ones.",
+      "netflix_cannot_connect": "Couldn't read Netflix. The Home Assistant log has the reason.",
+      "wrong_account": "This account doesn't have the profile that Watch Hub shows. Sign in with the account you used before.",
       "skyshowtime_invalid_auth": "SkyShowtime doesn't accept these cookies. Sign in again in a private window and copy new ones.",
       "skyshowtime_cannot_connect": "Couldn't read SkyShowtime. The Home Assistant log has the reason.",
       "skyshowtime_missing_cookies": "The SkyShowtime session cookie is missing. Copy the whole cookie value from a web.clients.skyshowtime.com request.",
@@ -286,7 +287,7 @@
     },
     "play": {
       "name": "Play on Apple TV",
-      "description": "Opens a title in the app of its service on an Apple TV. Netflix, and Plex for its watchlist, only open the app.",
+      "description": "Opens a title in the app of its service on an Apple TV. Netflix, Videoland, and Plex for its watchlist, only open the app.",
       "fields": {
         "title": {
           "name": "Title",

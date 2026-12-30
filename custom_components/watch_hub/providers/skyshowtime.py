@@ -18,40 +18,60 @@ The cookies come from the config entry. Never log them, or the token.
 from __future__ import annotations
 
 import json
-import logging
 from collections import Counter
-from collections.abc import Awaitable, Callable
+from collections.abc import Mapping
 from dataclasses import dataclass
-from datetime import timedelta
-from typing import Any, ClassVar, override
+from typing import Any, ClassVar, Self, override
 from urllib.parse import urlencode, urlsplit
 
 import aiohttp
+from homeassistant.const import CONF_COUNTRY
 from homeassistant.core import HomeAssistant
-from homeassistant.helpers.aiohttp_client import async_create_clientsession
 
+from ..const import CONF_COOKIES, CONF_PROFILE_ID
 from .base import (
-    Provider,
-    ProviderAuthError,
     ProviderError,
     WatchData,
     WatchItem,
     release_year,
 )
 from .skyshowtime_signature import sky_signature
-
-_LOGGER = logging.getLogger(__name__)
+from .web import (
+    FORBIDDEN,
+    UNAUTHORIZED,
+    USER_AGENT,
+    Profile,
+    TokenProvider,
+    check_status,
+    cookie_header,
+    dig,
+    episode_label,
+    number,
+    parse_json,
+    plain_session,
+    read_cookies,
+    send,
+)
 
 BASE_URL = "https://www.skyshowtime.com"
 PERSONAS_URL = "https://web.clients.skyshowtime.com/bff/personas/v2"
 TOKENS_URL = "https://ovp.skyshowtime.com/auth/throttled/tokens"
 SECTIONS_URL = "https://web.clients.skyshowtime.com/bff/sections/v1/personalised"
 
-TIMEOUT = aiohttp.ClientTimeout(total=30)
-USER_AGENT = (
-    "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
-    "(KHTML, like Gecko) Chrome/155.0.0.0 Safari/537.36"
-)
+# The language of a country, where its code isn't that of the country
+LANGUAGES = {
+    "AD": "ca",
+    "AL": "sq",
+    "BA": "bs",
+    "CZ": "cs",
+    "DK": "da",
+    "ME": "sr",
+    "NO": "nb",
+    "RS": "sr",
+    "SE": "sv",
+    "SI": "sl",
+    "XK": "sq",
+}
 
 # A cookie that only a signed-in session has, to catch an obviously wrong paste
 SESSION_COOKIES = ("skyUMV", "idsessionstate")
@@ -72,52 +92,12 @@ MEDIA_TYPES = {
 }
 
 
-class SkyShowtimeHttpError(ProviderError):
-    """SkyShowtime answered with an error status."""
-
-    def __init__(self, status: int) -> None:
-        """Initialize the error."""
-        super().__init__(f"SkyShowtime answered with HTTP {status}")
-        self.status = status
-
-
-@dataclass(slots=True)
-class Profile:
-    """A SkyShowtime profile."""
-
-    id: str
-    name: str
-
-
-def _dig(value: Any, *path: str) -> Any:
-    for key in path:
-        value = value.get(key) if isinstance(value, dict) else None
-    return value
-
-
-def _number(value: Any) -> int:
-    return int(value) if isinstance(value, int | float) and value > 0 else 0
-
-
 def parse_cookies(text: str) -> dict[str, str]:
     """Read cookies from a Cookie header or a JSON export of a browser extension.
 
     Raises ValueError when the session cookie is missing.
     """
-    text = text.strip()
-    cookies: dict[str, str] = {}
-    if text.startswith("["):
-        try:
-            cookies = {str(c["name"]): str(c["value"]) for c in json.loads(text)}
-        except (KeyError, TypeError, ValueError) as err:
-            raise ValueError("Not a cookie export") from err
-    else:
-        if text.lower().startswith("cookie:"):
-            text = text[7:]
-        for part in text.replace("\n", ";").split(";"):
-            name, separator, value = part.strip().partition("=")
-            if separator:
-                cookies[name.strip()] = value.strip()
+    cookies = read_cookies(text)
     if not any(cookies.get(name) for name in SESSION_COOKIES):
         raise ValueError("The SkyShowtime session cookie is missing")
     return cookies
@@ -154,17 +134,13 @@ def parse_item(item: Any, *, with_progress: bool) -> WatchItem | None:
     if item.get("type") == "ASSET/EPISODE":
         if series := item.get("seriesName"):
             title = str(series)
-        season = _number(item.get("seasonNumber"))
-        number = _number(item.get("number"))
-        code = f"S{season}:E{number}" if season and number else ""
-        name = str(item.get("episodeName") or "")
-        episode = " ".join(part for part in (code, name) if part) or None
+        episode = episode_label(
+            item.get("seasonNumber"), item.get("number"), item.get("episodeName")
+        )
 
     progress = minutes_left = None
-    if with_progress and (
-        runtime := _number(_dig(item, "duration", "durationSeconds"))
-    ):
-        position = min(_number(item.get("streamPosition")), runtime)
+    if with_progress and (runtime := number(dig(item, "duration", "durationSeconds"))):
+        position = min(number(item.get("streamPosition")), runtime)
         progress = round(100 * position / runtime)
         minutes_left = round((runtime - position) / 60)
 
@@ -190,10 +166,8 @@ def parse_item(item: Any, *, with_progress: bool) -> WatchItem | None:
 
 def rail_items(sections: Any, link_id: str | None) -> list[Any]:
     """Return the items of one rail, or of every rail when link_id is None."""
-    rails = _dig(sections, "rails")
-    values = rails.values() if isinstance(rails, dict) else []
     items: list[Any] = []
-    for rail in values:
+    for rail in (dig(sections, "rails") or {}).values():
         if not isinstance(rail, dict):
             continue
         if link_id is None or rail.get("linkId") == link_id:
@@ -201,20 +175,12 @@ def rail_items(sections: Any, link_id: str | None) -> list[Any]:
     return items
 
 
-def create_session(hass: HomeAssistant) -> aiohttp.ClientSession:
-    """Create a session that keeps SkyShowtime's cookies out of the shared one."""
-    # The cookies are sent by hand, so the jar only has to stay empty
-    return async_create_clientsession(hass, cookie_jar=aiohttp.DummyCookieJar())
-
-
-class SkyShowtimeProvider(Provider):
+class SkyShowtimeProvider(TokenProvider):
     """SkyShowtime, read with the session of one account and profile."""
 
     key = "skyshowtime"
     name = "SkyShowtime"
     tmdb_names: ClassVar = ("SkyShowtime",)
-    # A private website: keep the number of visits low
-    update_interval = timedelta(minutes=30)
 
     def __init__(
         self,
@@ -222,22 +188,29 @@ class SkyShowtimeProvider(Provider):
         cookies: dict[str, str],
         country: str,
         profile_id: str | None,
-        run_in_executor: Callable[..., Awaitable[Any]],
     ) -> None:
         """Initialize the provider. The country is the account's territory."""
-        self._session = session
-        self._cookie = "; ".join(f"{name}={value}" for name, value in cookies.items())
+        super().__init__(session)
+        self._cookie = cookie_header(cookies)
         self._country = country.upper()
         self._profile_id = profile_id
-        self._run = run_in_executor
-        self._token = ""
         self._rails_seen: dict[str, Counter[str]] = {}
 
-    async def async_check(self) -> None:
-        """Raise an error when the account can't be read."""
-        await self.async_get_profiles()
+    @override
+    @classmethod
+    def create(cls, hass: HomeAssistant, data: Mapping[str, Any]) -> Self:
+        """Create the provider with the data of a config entry."""
+        return cls(
+            plain_session(hass),
+            data[CONF_COOKIES],
+            data[CONF_COUNTRY],
+            data.get(CONF_PROFILE_ID),
+        )
 
-    async def async_get_profiles(self) -> tuple[list[Profile], str | None]:
+    parse_credentials = staticmethod(parse_cookies)
+
+    @override
+    async def async_get_profiles(self) -> tuple[list[Profile], str]:
         """Return the profiles, with the one to use by default."""
         profiles = await self._personas()
         if not profiles:
@@ -261,15 +234,6 @@ class SkyShowtimeProvider(Provider):
         compact = json.dumps(data, separators=(",", ":"))
         return f"{BASE_URL}/deeplink?{urlencode({'deeplinkData': compact})}"
 
-    async def async_fetch(self) -> WatchData:
-        """Read Continue Watching and the watchlist."""
-        try:
-            return await self._fetch()
-        except ProviderAuthError:
-            # The token may just have expired; ask for a new one once
-            self._token = ""
-            return await self._fetch()
-
     def diagnostics(self) -> dict[str, Any]:
         """Return the item types of each list, never the titles."""
         return {
@@ -277,19 +241,19 @@ class SkyShowtimeProvider(Provider):
             "lists": {name: dict(types) for name, types in self._rails_seen.items()},
         }
 
+    @override
     async def _fetch(self) -> WatchData:
-        if not self._token:
-            self._token = await self._user_token(self._profile_id or "")
-        watchlist = rail_items(
-            await self._section(WATCHLIST_SLUG, WATCHLIST_FILTERS), WATCHLIST_RAIL
-        )
-        continue_watching = rail_items(
-            await self._section(CONTINUE_WATCHING_SLUG, CONTINUE_WATCHING_FILTERS), None
-        )
+        my_stuff = await self._section(WATCHLIST_SLUG, WATCHLIST_FILTERS)
+        home = await self._section(CONTINUE_WATCHING_SLUG, CONTINUE_WATCHING_FILTERS)
+        # One without rails can be an empty list, but not both
+        if not any(isinstance(dig(page, "rails"), dict) for page in (my_stuff, home)):
+            raise ProviderError("SkyShowtime sent the lists in an unknown form")
+        watchlist = rail_items(my_stuff, WATCHLIST_RAIL)
+        continue_watching = rail_items(home, None)
         self._rails_seen = {
-            "watchlist": Counter(str(_dig(i, "type")) for i in watchlist),
+            "watchlist": Counter(str(dig(i, "type")) for i in watchlist),
             "continue_watching": Counter(
-                str(_dig(i, "type")) for i in continue_watching
+                str(dig(i, "type")) for i in continue_watching
             ),
         }
         return WatchData(
@@ -321,17 +285,18 @@ class SkyShowtimeProvider(Provider):
                 name=str(item.get("displayName") or item["id"]),
                 type=str(item.get("type") or ""),
             )
-            for item in _dig(self._json(text), "personas") or []
+            for item in dig(parse_json(self.name, text), "personas") or []
             if item.get("id")
         ]
 
-    async def _user_token(self, persona_id: str) -> str:
+    @override
+    async def _sign_in(self) -> None:
         body = json.dumps(
             {
                 "auth": {
                     "authScheme": "MESSO",
                     "authIssuer": "NOWTV",
-                    "personaId": persona_id,
+                    "personaId": self._profile_id or "",
                     "provider": "SKYSHOWTIME",
                     "providerTerritory": self._country,
                     "proposition": "SKYSHOWTIME",
@@ -356,10 +321,10 @@ class SkyShowtimeProvider(Provider):
             cookie=True,
             signed=True,
         )
-        token = _dig(self._json(text), "userToken")
+        token = dig(parse_json(self.name, text), "userToken")
         if not isinstance(token, str) or not token:
-            raise ProviderAuthError("SkyShowtime gave no user token")
-        return token
+            raise ProviderError("SkyShowtime gave no user token")
+        self._token = token
 
     async def _section(self, slug: str, filters: tuple[str, ...]) -> Any:
         query = [
@@ -375,25 +340,19 @@ class SkyShowtimeProvider(Provider):
             headers={**self._ott(), "X-SkyOTT-UserToken": self._token},
             signed=True,
         )
-        return self._json(text)
+        return parse_json(self.name, text)
 
     def _ott(self) -> dict[str, str]:
+        language = LANGUAGES.get(self._country, self._country.lower())
         return {
             "X-SkyOTT-ActiveTerritory": self._country,
             "X-SkyOTT-Device": "COMPUTER",
-            "X-SkyOTT-Language": f"{self._country.lower()}-{self._country}",
+            "X-SkyOTT-Language": f"{language}-{self._country}",
             "X-SkyOTT-Platform": "PC",
             "X-SkyOTT-Proposition": "SKYSHOWTIME",
             "X-SkyOTT-Provider": "SKYSHOWTIME",
             "X-SkyOTT-Territory": self._country,
         }
-
-    @staticmethod
-    def _json(text: str) -> Any:
-        try:
-            return json.loads(text)
-        except ValueError:
-            raise ProviderError("SkyShowtime sent no JSON") from None
 
     async def _request(
         self,
@@ -405,27 +364,22 @@ class SkyShowtimeProvider(Provider):
         cookie: bool = False,
         signed: bool = False,
     ) -> str:
-        send = {"User-Agent": USER_AGENT, "Accept": "application/json", **headers}
+        send_headers = {
+            "User-Agent": USER_AGENT,
+            "Accept": "application/json",
+            **headers,
+        }
         if cookie:
-            send["Cookie"] = self._cookie
+            send_headers["Cookie"] = self._cookie
         if signed:
-            send["x-sky-signature"] = sky_signature(
-                method, urlsplit(url).path, send, data or ""
+            send_headers["x-sky-signature"] = sky_signature(
+                method, urlsplit(url).path, send_headers, data or ""
             )
-        try:
-            async with self._session.request(
-                method, url, headers=send, data=data, timeout=TIMEOUT
-            ) as response:
-                if response.status in (401, 403):
-                    raise ProviderAuthError("SkyShowtime doesn't accept the session")
-                if response.status >= 400:
-                    raise SkyShowtimeHttpError(response.status)
-                return await response.text(errors="replace")
-        except (aiohttp.ClientError, TimeoutError) as err:
-            # "from None": the message can hold an address with a token
-            raise ProviderError(
-                f"SkyShowtime could not be reached ({type(err).__name__})"
-            ) from None
+        answer = await send(
+            self._session, self.name, method, url, headers=send_headers, data=data
+        )
+        check_status(self.name, answer, (UNAUTHORIZED, FORBIDDEN))
+        return answer.text
 
 
 @dataclass(slots=True)
