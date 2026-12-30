@@ -6,7 +6,7 @@ there is no second sign-in and no token to store.
 
 from __future__ import annotations
 
-from typing import Any, ClassVar
+from typing import Any, ClassVar, override
 from urllib.parse import quote
 
 from homeassistant.core import HomeAssistant
@@ -117,6 +117,18 @@ class PlexProvider(Provider):
         """Initialize the provider."""
         self._hass = hass
         self._server_id = server_id
+
+    @override
+    def tv_url(self, item: WatchItem) -> str | None:
+        """Return the link of a title on the server.
+
+        Since 2026 the app ignores the older plex://play and plex://preplay links.
+        For titles of the watchlist, which are on plex.tv, no link is known.
+        """
+        if not item.url.startswith(f"{APP_URL}/server/{self._server_id}/"):
+            return None
+        key = quote(f"/library/metadata/{item.id}", safe="")
+        return f"plex://libraries/{self._server_id}/unmatched/{key}"
 
     async def async_fetch(self) -> WatchData:
         """Read both lists."""

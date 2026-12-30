@@ -1,3 +1,21 @@
+play:
+  fields:
+    title:
+      required: true
+      example: Severance
+      selector:
+        text:
+    entity_id:
+      required: true
+      selector:
+        entity:
+          filter:
+            integration: apple_tv
+            domain: media_player
+    config_entry_id:
+      selector:
+        config_entry:
+          integration: watch_hub
 mark_seen:
   fields:
     title:

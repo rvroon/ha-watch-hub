@@ -209,12 +209,47 @@ data:
   title: Severance
 ```
 
+## Play on an Apple TV
+
+With Home Assistant's [Apple TV integration](https://www.home-assistant.io/integrations/apple_tv)
+and `apple_tv` set in the [card](#card), each title gets a button that opens it on that
+box. The box is turned on when it is off.
+
+| Service | What the button does |
+| --- | --- |
+| Apple TV | Opens the title. What you're watching starts to play |
+| HBO Max | Opens the film or series. Press select on the remote to play |
+| Prime Video | Opens the film or season. Press select on the remote to play |
+| SkyShowtime | Plays the film or episode, or opens the series |
+| Plex | Opens what you're watching on your server. Press select on the remote to play. For the watchlist it only opens the app |
+| Netflix | Only opens the app, as it ignores links to titles |
+
+The first time, the Apple TV can ask whether to open the link in Plex.
+
+An app that asks who is watching does so first. Watch Hub never picks a profile for you.
+That is also why it leaves the last press on select to you, except in the Apple TV app.
+There it waits a few seconds for the page and presses select, only for titles in
+Continue watching: the page of another title may have a button to buy it.
+
+The apps decide what they do with a link, so this can change with an update of an app.
+
+Automations can use the action `watch_hub.play`. If more services have the title, it
+picks one that can open it, and prefers the one you're watching it on:
+
+```yaml
+action: watch_hub.play
+data:
+  title: Severance
+  entity_id: media_player.living_room
+```
+
 ## Card
 
 ```yaml
 type: custom:watch-hub-card
 title: Watch Hub
 show: both # or continue_watching, watchlist
+apple_tv: media_player.living_room # the Apple TV box to play titles on
 service_icons: false # show services as icons instead of names
 sort_by_rating: false # start with the best rated titles of the watchlist
 max_items: 30 # per list, leave out to show everything
@@ -248,7 +283,8 @@ Everyone who can sign in to your Home Assistant can see the lists.
 3. Give it a step in `config_flow.py`, with its texts in `translations/en.json`.
 
 The sensors need no changes. For an icon on the card, add one to `ICONS` in
-`www/watch-hub-card.js`; without it the card shows the name. To help find the titles on IMDb, set `year`
+`www/watch-hub-card.js`; without it the card shows the name. If its app on an Apple TV
+opens links to titles, override `tv_url`. To help find the titles on IMDb, set `year`
 and, when Wikidata has a property for the service, `catalog_id` and
 `wikidata_properties`. Set `tmdb_names` to what TMDB calls the service.
 

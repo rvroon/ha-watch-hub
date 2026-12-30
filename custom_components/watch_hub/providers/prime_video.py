@@ -17,8 +17,8 @@ from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
 from datetime import timedelta
 from http.cookies import CookieError, SimpleCookie
-from typing import Any, ClassVar
-from urllib.parse import urlsplit
+from typing import Any, ClassVar, override
+from urllib.parse import urlencode, urlsplit
 
 import aiohttp
 from homeassistant.core import HomeAssistant
@@ -29,6 +29,7 @@ from ..const import CONF_COOKIES
 from .base import Provider, ProviderAuthError, ProviderError, WatchData, WatchItem
 
 BASE_URL = "https://www.primevideo.com"
+APP_URL = "https://app.primevideo.com"
 HOME_URL = f"{BASE_URL}/storefront"
 WATCHLIST_URL = f"{BASE_URL}/mystuff/watchlist"
 ROWS_URL = f"{BASE_URL}/api/getLandingPage"
@@ -316,6 +317,13 @@ class PrimeVideoProvider(Provider):
         if not page.profiles:
             raise ProviderError("Prime Video returned no profiles")
         return page.profiles, page.active_profile
+
+    @override
+    def tv_url(self, item: WatchItem) -> str | None:
+        """Return a link of the apps, as an Apple TV refuses those of the website."""
+        if not item.id.startswith("amzn1.dv.gti."):
+            return None
+        return f"{APP_URL}/detail?{urlencode({'gti': item.id})}"
 
     async def async_fetch(self) -> WatchData:
         """Read Continue Watching and the watchlist."""

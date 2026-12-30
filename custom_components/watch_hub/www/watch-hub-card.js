@@ -63,11 +63,14 @@ const STYLE = `
              border-radius: 6px; background: rgba(0, 0, 0, 0.75); color: #fff; --mdc-icon-size: 23px; }
   .service ha-icon { display: block; height: 23px; }
   .rating span { color: #f5c518; }
-  /* Covers the poster, to put the button in its corner */
+  /* Covers the picture, to put the buttons in its corners */
   .corner { position: absolute; top: 0; inset-inline: 0; aspect-ratio: 2 / 3; pointer-events: none; }
+  .row .corner { aspect-ratio: 16 / 9; }
   .corner button { position: absolute; bottom: 6px; inset-inline-end: 6px; display: grid; place-items: center;
                    width: 36px; height: 36px; padding: 0; border: 0; background: rgba(0, 0, 0, 0.75);
                    color: #fff; pointer-events: auto; --mdc-icon-size: 22px; }
+  .corner button.play { inset-inline: 6px auto; }
+  .watching .corner button { bottom: 10px; }
   .corner button:disabled { opacity: 0.5; cursor: default; }
   .corner ha-icon { display: block; height: 22px; }
   .buttons { display: flex; flex-wrap: wrap; gap: 8px; }
@@ -134,6 +137,10 @@ class WatchHubCard extends HTMLElement {
         },
         { name: "service_icons", selector: { boolean: {} } },
         { name: "sort_by_rating", selector: { boolean: {} } },
+        {
+          name: "apple_tv",
+          selector: { entity: { filter: { integration: "apple_tv", domain: "media_player" } } },
+        },
         { name: "max_items", selector: { number: { min: 1, max: 500, mode: "box" } } },
       ],
       computeLabel: ({ name }) =>
@@ -142,6 +149,7 @@ class WatchHubCard extends HTMLElement {
           show: "Show",
           service_icons: "Show services as icons (needs custom-brand-icons)",
           sort_by_rating: "Sort the watchlist by IMDb rating",
+          apple_tv: "Apple TV to play titles on",
           max_items: "Titles per list",
         })[name],
     };
@@ -268,13 +276,49 @@ class WatchHubCard extends HTMLElement {
         this.shadowRoot.querySelector(".seen")?.focus();
       } catch {
         button.disabled = false;
-        const message = `Couldn't change "${item.title}". Try again after the lists refresh.`;
-        this.dispatchEvent(
-          new CustomEvent("hass-notification", { detail: { message }, bubbles: true, composed: true }),
-        );
+        this._notify(`Couldn't change "${item.title}". Try again after the lists refresh.`);
       }
     });
-    return el("div", { className: "corner" }, button);
+    return button;
+  }
+
+  _notify(message) {
+    this.dispatchEvent(
+      new CustomEvent("hass-notification", { detail: { message }, bubbles: true, composed: true }),
+    );
+  }
+
+  /* Plays a title on the Apple TV, or opens the app when its titles can't be opened. */
+  _playButton(item) {
+    const { entry_id, name } = item.service;
+    const opensTitle = item.opens_on_tv;
+    const label = opensTitle ? "Play on Apple TV" : `Open ${name} on Apple TV`;
+    const button = el(
+      "button",
+      {
+        type: "button",
+        className: "play",
+        title: label,
+        ariaLabel: opensTitle ? `${label}: ${item.title}` : label,
+      },
+      el("ha-icon", { icon: opensTitle ? "mdi:play" : "mdi:television", ariaHidden: "true" }),
+    );
+    button.addEventListener("click", async () => {
+      button.disabled = true;
+      try {
+        const { opened_title: opened } = await this._hass.callWS({
+          type: "watch_hub/play",
+          entry_id,
+          item_id: item.id,
+          entity_id: this._config.apple_tv,
+        });
+        if (!opened) this._notify(`${name} is open. Find "${item.title}" there yourself.`);
+      } catch (error) {
+        this._notify(error?.message || `Couldn't play "${item.title}".`);
+      }
+      button.disabled = false;
+    });
+    return button;
   }
 
   _tile(item, { key, watching, landscape, showService }) {
@@ -310,12 +354,16 @@ class WatchHubCard extends HTMLElement {
       el("div", { className: "title", textContent: item.title }),
       ...details.map((textContent) => el("div", { className: "detail", textContent })),
     );
+    const buttons = [
+      this._config.apple_tv && this._playButton(item),
+      !watching && this._seenButton(item, key === "watchlist"),
+    ].filter(Boolean);
     return el(
       "div",
-      { className: "tile" },
+      { className: watching ? "tile watching" : "tile" },
       link,
       rating(item),
-      !watching && this._seenButton(item, key === "watchlist"),
+      buttons.length && el("div", { className: "corner" }, ...buttons),
     );
   }
 

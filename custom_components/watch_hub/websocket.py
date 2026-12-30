@@ -11,10 +11,12 @@ from typing import Any
 import voluptuous as vol
 from homeassistant.components import websocket_api
 from homeassistant.core import HomeAssistant, callback
+from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.dispatcher import async_dispatcher_connect
 
 from .const import DOMAIN, SIGNAL_UPDATED
 from .coordinator import async_loaded_services
+from .play import async_play
 
 
 @callback
@@ -22,6 +24,7 @@ def async_register(hass: HomeAssistant) -> None:
     """Register the websocket commands."""
     websocket_api.async_register_command(hass, ws_subscribe)
     websocket_api.async_register_command(hass, ws_set_seen)
+    websocket_api.async_register_command(hass, ws_play)
 
 
 @websocket_api.websocket_command({vol.Required("type"): f"{DOMAIN}/subscribe"})
@@ -75,3 +78,51 @@ def ws_set_seen(
         )
         return
     connection.send_result(msg["id"])
+
+
+@websocket_api.websocket_command(
+    {
+        vol.Required("type"): f"{DOMAIN}/play",
+        vol.Required("entry_id"): str,
+        vol.Required("item_id"): str,
+        vol.Required("entity_id"): str,
+    }
+)
+@websocket_api.async_response
+async def ws_play(
+    hass: HomeAssistant,
+    connection: websocket_api.ActiveConnection,
+    msg: dict[str, Any],
+) -> None:
+    """Open a title on an Apple TV, and tell whether more than the app opened."""
+    services = {entry.entry_id: entry for entry in async_loaded_services(hass)}
+    entry = services.get(msg["entry_id"])
+    found = entry and next(
+        (
+            match
+            for match in entry.runtime_data.items()
+            if match[0].id == msg["item_id"]
+        ),
+        None,
+    )
+    if not found:
+        connection.send_error(
+            msg["id"], websocket_api.ERR_NOT_FOUND, "Not on the lists"
+        )
+        return
+    item, watching = found
+    try:
+        opened = await async_play(
+            hass,
+            msg["entity_id"],
+            entry.runtime_data.provider,
+            item,
+            watching=watching,
+            context=connection.context(msg),
+        )
+    except HomeAssistantError as err:
+        connection.send_error(
+            msg["id"], websocket_api.ERR_HOME_ASSISTANT_ERROR, str(err)
+        )
+        return
+    connection.send_result(msg["id"], {"opened_title": opened})

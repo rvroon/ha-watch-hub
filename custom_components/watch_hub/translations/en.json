@@ -240,6 +240,24 @@
           "description": "The service to put it back on. Leave it out for all services."
         }
       }
+    },
+    "play": {
+      "name": "Play on Apple TV",
+      "description": "Opens a title in the app of its service on an Apple TV. Netflix, and Plex for its watchlist, only open the app.",
+      "fields": {
+        "title": {
+          "name": "Title",
+          "description": "The title as Watch Hub shows it."
+        },
+        "entity_id": {
+          "name": "Apple TV",
+          "description": "The media player of the Apple TV integration."
+        },
+        "config_entry_id": {
+          "name": "Service",
+          "description": "The service to play it on. Leave it out to use the first one that has the title."
+        }
+      }
     }
   },
   "exceptions": {
@@ -248,6 +266,18 @@
     },
     "not_seen": {
       "message": "\"{title}\" isn't marked as seen."
+    },
+    "not_on_lists": {
+      "message": "\"{title}\" isn't on any of the lists."
+    },
+    "not_an_apple_tv": {
+      "message": "{entity_id} isn't a media player of the Apple TV integration."
+    },
+    "tv_unavailable": {
+      "message": "{entity_id} isn't available."
+    },
+    "app_not_opened": {
+      "message": "Couldn't open {app} on the Apple TV: {error}"
     }
   }
 }
