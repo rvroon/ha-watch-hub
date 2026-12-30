@@ -8,7 +8,8 @@ from homeassistant.core import HomeAssistant
 
 from .const import CONF_SERVICE
 from .coordinator import WatchHubConfigEntry
-from .imdb import DATA_IMDB, SERVICE
+from .imdb import DATA_IMDB
+from .tmdb import SERVICE
 
 
 async def async_get_config_entry_diagnostics(

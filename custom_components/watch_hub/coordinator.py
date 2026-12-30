@@ -12,10 +12,11 @@ from homeassistant.helpers.dispatcher import async_dispatcher_send
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
 
 from .const import CONF_SERVICE, DOMAIN, SIGNAL_UPDATED
-from .imdb import DATA_IMDB, SERVICE, InvalidKeyError
+from .imdb import DATA_IMDB
 from .providers import create_provider
 from .providers.base import ProviderAuthError, ProviderError, WatchData
 from .seen import DATA_SEEN
+from .tmdb import SERVICE, InvalidKeyError
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -140,7 +141,7 @@ class WatchHubCoordinator(DataUpdateCoordinator[WatchData]):
 
 @callback
 def async_loaded_services(hass: HomeAssistant) -> list[WatchHubConfigEntry]:
-    """Return the entries of streaming services, so not the one for ratings."""
+    """Return the entries of streaming services, so not the one for TMDB."""
     return [
         entry
         for entry in hass.config_entries.async_loaded_entries(DOMAIN)

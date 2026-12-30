@@ -13,6 +13,9 @@ from homeassistant.util import dt as dt_util
 
 from .providers.base import WatchItem, release_year
 
+NAME = "TMDB"
+SERVICE = "tmdb"
+
 TMDB_URL = "https://api.themoviedb.org/3"
 TIMEOUT = aiohttp.ClientTimeout(total=60)
 

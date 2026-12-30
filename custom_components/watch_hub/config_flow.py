@@ -29,8 +29,6 @@ from .const import (
     CONF_SERVICE,
     DOMAIN,
 )
-from .imdb import NAME as IMDB_NAME
-from .imdb import SERVICE as IMDB_SERVICE
 from .providers import apple_tv, prime_video
 from .providers import max as max_provider
 from .providers.apple_tv import AppleTvProvider
@@ -50,6 +48,8 @@ from .providers.skyshowtime import Profile as SkyProfile
 from .providers.skyshowtime import SkyShowtimeProvider
 from .providers.skyshowtime import create_session as create_sky_session
 from .providers.skyshowtime import parse_cookies as parse_sky_cookies
+from .tmdb import NAME as TMDB_NAME
+from .tmdb import SERVICE as TMDB_SERVICE
 from .tmdb import InvalidKeyError, LookupFailed, Tmdb
 
 _LOGGER = logging.getLogger(__name__)
@@ -130,7 +130,7 @@ class WatchHubConfigFlow(ConfigFlow, domain=DOMAIN):
                 "skyshowtime",
                 "hbo_max",
                 "plex",
-                "imdb",
+                "tmdb",
             ],
         )
 
@@ -626,8 +626,8 @@ class WatchHubConfigFlow(ConfigFlow, domain=DOMAIN):
             return await self.async_step_prime_video_reauth()
         if entry_data[CONF_SERVICE] == MaxProvider.key:
             return await self.async_step_hbo_max_reauth()
-        if entry_data[CONF_SERVICE] == IMDB_SERVICE:
-            return await self.async_step_imdb_reauth()
+        if entry_data[CONF_SERVICE] == TMDB_SERVICE:
+            return await self.async_step_tmdb_reauth()
         return await self.async_step_reauth_confirm()
 
     async def async_step_reauth_confirm(
@@ -652,42 +652,42 @@ class WatchHubConfigFlow(ConfigFlow, domain=DOMAIN):
             description_placeholders={"name": entry.title},
         )
 
-    # IMDb ratings
+    # TMDB
 
     async def _async_check_tmdb(self, key: str) -> str | None:
         """Try the key. Return the key of an error."""
         try:
             await Tmdb(async_get_clientsession(self.hass), key).async_check()
         except InvalidKeyError:
-            return "imdb_invalid_auth"
+            return "tmdb_invalid_auth"
         except LookupFailed as err:
-            _LOGGER.warning("The IMDb ratings could not be added: %s", err)
-            return "imdb_cannot_connect"
+            _LOGGER.warning("TMDB could not be added: %s", err)
+            return "tmdb_cannot_connect"
         return None
 
-    async def async_step_imdb(
+    async def async_step_tmdb(
         self, user_input: dict[str, Any] | None = None
     ) -> ConfigFlowResult:
-        """Ask for a TMDB key, to find titles on IMDb."""
-        await self.async_set_unique_id(IMDB_SERVICE)
+        """Ask for a TMDB key, for the ratings and new episodes."""
+        await self.async_set_unique_id(TMDB_SERVICE)
         self._abort_if_unique_id_configured()
         errors: dict[str, str] = {}
         if user_input is not None:
             key = user_input[CONF_API_KEY].strip()
             if not (error := await self._async_check_tmdb(key)):
                 return self.async_create_entry(
-                    title=IMDB_NAME,
-                    data={CONF_SERVICE: IMDB_SERVICE, CONF_API_KEY: key},
+                    title=TMDB_NAME,
+                    data={CONF_SERVICE: TMDB_SERVICE, CONF_API_KEY: key},
                 )
             errors["base"] = error
         return self.async_show_form(
-            step_id="imdb",
+            step_id="tmdb",
             data_schema=API_KEY_SCHEMA,
             errors=errors,
             description_placeholders={"url": TMDB_KEY_URL},
         )
 
-    async def async_step_imdb_reauth(
+    async def async_step_tmdb_reauth(
         self, user_input: dict[str, Any] | None = None
     ) -> ConfigFlowResult:
         """Ask for another key after TMDB refused the old one."""
@@ -700,7 +700,7 @@ class WatchHubConfigFlow(ConfigFlow, domain=DOMAIN):
                 )
             errors["base"] = error
         return self.async_show_form(
-            step_id="imdb_reauth",
+            step_id="tmdb_reauth",
             data_schema=API_KEY_SCHEMA,
             errors=errors,
             description_placeholders={"url": TMDB_KEY_URL},
