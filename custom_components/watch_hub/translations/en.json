@@ -7,6 +7,7 @@
           "apple_tv": "Apple TV",
           "netflix": "Netflix",
           "skyshowtime": "SkyShowtime",
+          "hbo_max": "HBO Max",
           "plex": "Plex"
         }
       },
@@ -101,12 +102,32 @@
         "data_description": {
           "server_id": "The server to read Continue Watching from."
         }
+      },
+      "hbo_max": {
+        "title": "Connect HBO Max",
+        "description": "HBO Max has no official way to share your lists, so Watch Hub links to your account like a TV does and reads them. No password is stored.\n\n1. On a device signed in to HBO Max, open **{url}**.\n2. When asked, enter this code: **{code}**\n3. Choose your profile if it asks, then come back here and press **Submit**.",
+        "submit": "Submit"
+      },
+      "hbo_max_profile": {
+        "title": "Choose a profile",
+        "data": {
+          "profile_id": "Profile"
+        },
+        "data_description": {
+          "profile_id": "Whose lists to show. Watch Hub sets this as the account's active profile."
+        }
+      },
+      "hbo_max_reauth": {
+        "title": "Reconnect HBO Max",
+        "description": "HBO Max dropped the link for {name}. Link it again:\n\n1. On a device signed in to HBO Max, open **{url}**.\n2. When asked, enter this code: **{code}**\n3. Choose your profile if it asks, then come back here and press **Submit**.",
+        "submit": "Submit"
       }
     },
     "abort": {
       "already_configured": "This service has already been added.",
       "plex_not_set_up": "Set up Home Assistant's Plex integration first, then add Plex here.",
-      "reauth_successful": "The service is connected again."
+      "reauth_successful": "The service is connected again.",
+      "hbo_max_cannot_connect": "Couldn't reach HBO Max. The Home Assistant log has the reason."
     },
     "error": {
       "apple_tv_missing_token": "That isn't a media-user-token. Copy the whole value of the cookie.",
@@ -118,7 +139,9 @@
       "wrong_account": "These cookies are from an account without this profile.",
       "skyshowtime_invalid_auth": "SkyShowtime doesn't accept these cookies. Sign in again in a private window and copy new ones.",
       "skyshowtime_cannot_connect": "Couldn't read SkyShowtime. The Home Assistant log has the reason.",
-      "skyshowtime_missing_cookies": "The SkyShowtime session cookie is missing. Copy the whole cookie value from a web.clients.skyshowtime.com request."
+      "skyshowtime_missing_cookies": "The SkyShowtime session cookie is missing. Copy the whole cookie value from a web.clients.skyshowtime.com request.",
+      "hbo_max_not_linked": "Not linked yet. Enter the code on the HBO Max page, then press Submit.",
+      "hbo_max_cannot_connect": "Couldn't reach HBO Max. The Home Assistant log has the reason."
     }
   },
   "entity": {

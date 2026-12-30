@@ -7,9 +7,11 @@ watch, with the service each title is on.
 | --- | --- | --- | --- |
 | Apple TV | Yes | Yes | With a cookie of a browser session |
 | Netflix | Yes | Yes (My List) | With the cookies of a browser session |
+| SkyShowtime | Yes | Yes | With the cookies of a browser session |
+| HBO Max | Yes | Yes (My List) | By linking Home Assistant as a device |
 | Plex | Yes | Yes | Through Home Assistant's Plex integration |
 
-HBO Max, SkyShowtime and Videoland aren't supported yet.
+Videoland isn't supported yet.
 
 ## Install
 
@@ -93,6 +95,35 @@ Assistant asks for the cookies again.
 A note on the watchlist: SkyShowtime doesn't mark which titles you've finished,
 so a series you fully watched stays on the list until you remove it in the
 SkyShowtime app. Watch Hub can't filter those out.
+
+## HBO Max
+
+HBO Max has no public API. Watch Hub links to your account the way a TV does —
+you enter a code on an HBO Max page, no password — and then reads Continue
+Watching and your watchlist every 30 minutes. That probably goes against HBO
+Max's terms of use, and it can stop working whenever HBO Max changes its apps.
+
+The setup screen shows a code and a link. Open the link on a device that's signed
+in to HBO Max, enter the code, and Home Assistant is linked as a device. It then
+holds a long-lived device token, so you only link again if you remove the device
+from HBO Max. To add a second profile, add Watch Hub again.
+
+**Choosing a profile changes the account's active profile.** HBO Max has no way
+to read one profile's lists without making it the account's active profile, so
+Watch Hub switches to the profile you pick (only when the account is on a
+different one). It doesn't interrupt anything you're watching, but your apps may
+open on that profile next time. With a single profile there's no effect.
+
+**Treat the device token like a password.** It is stored unencrypted in Home
+Assistant's own configuration (`.storage`) and in its backups, never as part of
+this repository, and Watch Hub keeps it and the list contents' personal details
+out of logs, sensors, diagnostics and the card. To revoke it, remove the device
+in your HBO Max account settings; Home Assistant then asks you to link again.
+
+**This is fragile.** The endpoints and the request-signing scheme are
+reverse-engineered from the GPL [slyguy](https://github.com/matthuisman/slyguy.addons)
+Kodi add-on — facts only, no code copied, so the project stays MIT. See
+[THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
 
 ## Card
 
