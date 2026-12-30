@@ -6,14 +6,19 @@ from pathlib import Path
 
 from homeassistant.components.frontend import add_extra_js_url, remove_extra_js_url
 from homeassistant.components.http import StaticPathConfig
-from homeassistant.const import Platform
+from homeassistant.const import CONF_API_KEY, Platform
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import config_validation as cv
 from homeassistant.helpers.typing import ConfigType
 from homeassistant.loader import async_get_integration
 
-from .const import CARD_FILE, DOMAIN, URL_BASE
-from .coordinator import WatchHubConfigEntry, WatchHubCoordinator
+from .const import CARD_FILE, CONF_SERVICE, DOMAIN, URL_BASE
+from .coordinator import (
+    WatchHubConfigEntry,
+    WatchHubCoordinator,
+    async_loaded_services,
+)
+from .imdb import DATA_IMDB, SERVICE, ImdbRatings
 from .websocket import async_register
 
 CONFIG_SCHEMA = cv.config_entry_only_config_schema(DOMAIN)
@@ -36,7 +41,15 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
 
 
 async def async_setup_entry(hass: HomeAssistant, entry: WatchHubConfigEntry) -> bool:
-    """Set up one streaming service."""
+    """Set up one streaming service, or the ratings for all of them."""
+    if entry.data[CONF_SERVICE] == SERVICE:
+        ratings = ImdbRatings(hass, entry.data[CONF_API_KEY])
+        await ratings.async_load()
+        hass.data[DATA_IMDB] = ratings
+        for service in async_loaded_services(hass):
+            service.runtime_data.async_start_rating()
+        return True
+
     coordinator = WatchHubCoordinator(hass, entry)
     await coordinator.async_config_entry_first_refresh()
     entry.runtime_data = coordinator
@@ -54,10 +67,16 @@ async def async_setup_entry(hass: HomeAssistant, entry: WatchHubConfigEntry) -> 
 
 
 async def async_unload_entry(hass: HomeAssistant, entry: WatchHubConfigEntry) -> bool:
-    """Unload a streaming service."""
+    """Unload a streaming service, or the ratings."""
+    if entry.data[CONF_SERVICE] == SERVICE:
+        hass.data.pop(DATA_IMDB, None)
+        for service in async_loaded_services(hass):
+            service.runtime_data.async_show_ratings()
+        return True
+
     if not await hass.config_entries.async_unload_platforms(entry, PLATFORMS):
         return False
-    others = hass.config_entries.async_loaded_entries(DOMAIN)
+    others = async_loaded_services(hass)
     if not any(other.entry_id != entry.entry_id for other in others):
         remove_extra_js_url(hass, await _card_url(hass))
     return True

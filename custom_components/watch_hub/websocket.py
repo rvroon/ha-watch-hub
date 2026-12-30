@@ -14,6 +14,7 @@ from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.dispatcher import async_dispatcher_connect
 
 from .const import DOMAIN, SIGNAL_UPDATED
+from .coordinator import async_loaded_services
 
 
 @callback
@@ -34,8 +35,7 @@ def ws_subscribe(
     @callback
     def send() -> None:
         services = [
-            entry.runtime_data.as_dict()
-            for entry in hass.config_entries.async_loaded_entries(DOMAIN)
+            entry.runtime_data.as_dict() for entry in async_loaded_services(hass)
         ]
         connection.send_message(
             websocket_api.event_message(msg["id"], {"services": services})

@@ -153,17 +153,43 @@ reverse-engineered from the GPL [slyguy](https://github.com/matthuisman/slyguy.a
 Kodi add-on — facts only, no code copied, so the project stays MIT. See
 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
 
+## IMDb ratings
+
+Watch Hub can show the IMDb rating of the titles on all your lists. It's off until
+you add it: choose **Add integration > Watch Hub > IMDb ratings** and enter a free
+API key of [TMDB](https://www.themoviedb.org/settings/api).
+
+A title is found on IMDb by the first of these that knows it:
+
+1. the service itself, which only Plex does;
+2. [Wikidata](https://www.wikidata.org), by the id the title has at Netflix, Apple TV
+   or Plex;
+3. a search by title on TMDB.
+
+Titles that share their name with another well-known one, such as Dune or The
+Office, get no rating when the service doesn't tell the year: no rating is better
+than that of the wrong title. Titles that weren't found are tried again after a week.
+
+Wikidata and TMDB get to see the titles or their ids, but nothing about your
+accounts. The ratings come from a file of about 9 MB that Home Assistant downloads
+from IMDb once a day, for personal and non-commercial use.
+
+If many ratings are missing, download the diagnostics of a service. They count how
+many titles have a year, were found and have a rating, without naming them.
+
 ## Card
 
 ```yaml
 type: custom:watch-hub-card
 title: Watch Hub
 show: both # or continue_watching, watchlist
+sort_by_rating: false # start with the best rated titles of the watchlist
 max_items: 30 # per list, leave out to show everything
 ```
 
 Select a title to open it at its service. With more than one service, buttons at
-the top filter the lists.
+the top filter the lists. With [IMDb ratings](#imdb-ratings), select a rating to open
+the title on IMDb, or **Best rated first** to sort the watchlist.
 
 ## Sensors
 
@@ -181,7 +207,9 @@ Everyone who can sign in to your Home Assistant can see the lists.
 2. Add it to `PROVIDERS` in `providers/__init__.py`.
 3. Give it a step in `config_flow.py`, with its texts in `translations/en.json`.
 
-The sensors and the card need no changes.
+The sensors and the card need no changes. To help find the titles on IMDb, set `year`
+and, when Wikidata has a property for the service, `catalog_id` and
+`wikidata_properties`.
 
 ## Develop
 

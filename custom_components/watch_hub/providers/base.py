@@ -4,8 +4,8 @@ from __future__ import annotations
 
 from abc import ABC, abstractmethod
 from dataclasses import asdict, dataclass, field
-from datetime import timedelta
-from typing import Any
+from datetime import UTC, datetime, timedelta
+from typing import Any, ClassVar
 
 
 class ProviderError(Exception):
@@ -30,6 +30,13 @@ class WatchItem:
     episode: str | None = None
     progress: int | None = None  # percent
     minutes_left: int | None = None
+    # What helps to find the title on IMDb. Of the series, not of the episode.
+    year: int | None = None
+    catalog_id: str | None = None  # see Provider.wikidata_properties
+    imdb_id: str | None = None
+    # Filled in by Watch Hub, not by the service
+    imdb_rating: float | None = None
+    imdb_votes: int | None = None
 
     def as_dict(self) -> dict[str, Any]:
         """Return a JSON-friendly version."""
@@ -44,12 +51,28 @@ class WatchData:
     watchlist: list[WatchItem] = field(default_factory=list)
 
 
+def release_year(value: Any) -> int | None:
+    """Read the year from a year, an ISO date or a time in milliseconds."""
+    if isinstance(value, str) and value[:4].isdecimal():
+        value = int(value[:4])
+    if isinstance(value, bool) or not isinstance(value, int | float):
+        return None
+    if value > 10_000:
+        try:
+            value = datetime.fromtimestamp(value / 1000, UTC).year
+        except (OverflowError, OSError, ValueError):
+            return None
+    return int(value) if 1870 < value < 2200 else None
+
+
 class Provider(ABC):
     """A streaming service."""
 
     key: str
     name: str
     update_interval = timedelta(minutes=15)
+    # The Wikidata properties that hold WatchItem.catalog_id, by item type
+    wikidata_properties: ClassVar[dict[str, str]] = {}
 
     @abstractmethod
     async def async_fetch(self) -> WatchData:
