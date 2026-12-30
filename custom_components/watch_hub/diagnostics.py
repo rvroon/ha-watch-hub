@@ -29,7 +29,7 @@ async def async_get_config_entry_diagnostics(
         "last_error": str(coordinator.last_exception or "") or None,
         "continue_watching": len(coordinator.data.continue_watching),
         "watchlist": len(coordinator.data.watchlist),
-        "seen": coordinator.seen.diagnostics(entry.entry_id),
+        "seen": coordinator.seen.diagnostics(entry.entry_id, coordinator.data),
         "imdb": {
             "with_year": sum(1 for item in items if item.year),
             "with_catalog_id": sum(1 for item in items if item.catalog_id),

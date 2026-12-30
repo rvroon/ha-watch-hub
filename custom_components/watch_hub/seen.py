@@ -208,13 +208,26 @@ class SeenTitles:
         title["aired"] = last.aired
         return False
 
-    def diagnostics(self, entry_id: str) -> dict[str, Any]:
-        """Return how many titles were marked, not which ones."""
-        titles = self._entries.get(entry_id, {}).values()
+    def diagnostics(self, entry_id: str, data: WatchData) -> dict[str, Any]:
+        """Return how many titles were marked, not which ones.
+
+        Films aren't looked up, and a series without an IMDb id can't be.
+        """
+        titles = self._entries.get(entry_id, {})
+        # A title can have returned since these lists were made
+        items = [item for item in data.seen if item.id in titles]
+        series = [item for item in items if item.type == "show"]
+        known = [titles[item.id] for item in series if item.imdb_id]
         return {
             "titles": len(titles),
-            "found_on_tmdb": sum(1 for title in titles if title["show_id"]),
-            "with_last_episode": sum(1 for title in titles if title["aired"]),
+            "films": len(items) - len(series),
+            "series": len(series),
+            "series_without_imdb_id": len(series) - len(known),
+            "series_not_checked_yet": sum(1 for title in known if not title["checked"]),
+            "series_not_on_tmdb": sum(
+                1 for title in known if title["checked"] and not title["show_id"]
+            ),
+            "series_with_last_episode": sum(1 for title in known if title["aired"]),
         }
 
 

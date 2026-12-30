@@ -144,6 +144,37 @@ async def test_refused_key(hass):
         await seen.async_check("e", data, tmdb)
 
 
+async def test_diagnostics(hass):
+    """Every reason not to follow a title has its own count."""
+    film, unmatched = show(key="film", type="movie"), show(key="no-id", imdb_id=None)
+    unknown, followed, new = show(key="unknown"), show(key="ok"), show(key="new")
+    seen, tmdb = SeenTitles(hass), FakeTmdb()
+    data = lists(film, unmatched, unknown, followed, new)
+
+    async def check(item):
+        seen.mark("e", item, data)
+        await seen.async_check("e", lists(item), tmdb)
+
+    for item in (film, unmatched, followed):
+        await check(item)
+    tmdb.show_id = None
+    await check(unknown)
+    seen.mark("e", new, data)
+    assert seen.diagnostics("e", seen.apply("e", data)) == {
+        "titles": 5,
+        "films": 1,
+        "series": 4,
+        "series_without_imdb_id": 1,
+        "series_not_checked_yet": 1,
+        "series_not_on_tmdb": 1,
+        "series_with_last_episode": 1,
+    }
+    # One that returned while the lists still have it
+    before = seen.apply("e", data)
+    seen.unmark("e", "ok")
+    assert seen.diagnostics("e", before)["series"] == 3
+
+
 async def test_put_back_during_a_check(hass):
     seen, tmdb, data = SeenTitles(hass), FakeTmdb(), lists(show())
     seen.mark("e", data.watchlist[0], data)
@@ -324,10 +355,11 @@ async def test_kept_and_forgotten(hass, entry, hass_storage, freezer):
     again = SeenTitles(hass)
     await hass.data[DATA_SEEN]._store.async_save(hass.data[DATA_SEEN]._entries)
     await again.async_load()
-    assert again.diagnostics(entry.entry_id)["titles"] == 1
+    assert again.diagnostics(entry.entry_id, WatchData())["titles"] == 1
 
     await hass.config_entries.async_remove(entry.entry_id)
-    assert hass.data[DATA_SEEN].diagnostics(entry.entry_id)["titles"] == 0
+    forgotten = hass.data[DATA_SEEN].diagnostics(entry.entry_id, WatchData())
+    assert forgotten["titles"] == 0
 
 
 async def test_with_tmdb(hass, entry, server, freezer, monkeypatch):
@@ -379,8 +411,12 @@ async def test_with_tmdb(hass, entry, server, freezer, monkeypatch):
     diagnostics = await async_get_config_entry_diagnostics(hass, entry)
     assert diagnostics["seen"] == {
         "titles": 1,
-        "found_on_tmdb": 1,
-        "with_last_episode": 1,
+        "films": 0,
+        "series": 1,
+        "series_without_imdb_id": 0,
+        "series_not_checked_yet": 0,
+        "series_not_on_tmdb": 0,
+        "series_with_last_episode": 1,
     }
     assert await later(days=2) == ["Later"]
     aired = "2026-06-18"
