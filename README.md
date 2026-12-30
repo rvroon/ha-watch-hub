@@ -256,7 +256,9 @@ max_items: 30 # per list, leave out to show everything
 ```
 
 Select a title to open it at its service. With more than one service, buttons at
-the top filter the lists. With [TMDB](#tmdb) added, select a rating to open
+the top filter the lists by service. **Movies** and **TV shows** filter them by type;
+select the active one again to show everything. The round arrow
+[refreshes the lists](#refresh-the-lists). With [TMDB](#tmdb) added, select a rating to open
 the title on IMDb, or **Best rated first** to sort the watchlist.
 
 With only `continue_watching`, the titles show as posters, like the watchlist.
@@ -270,10 +272,29 @@ separately. Without them the card shows the names.
 Each service has a **Continue watching** and a **Watchlist** sensor. The state is
 the number of titles, without [the ones you've seen](#seen-titles), and the `titles`
 attribute holds the first 10. The lists
-refresh every 15 minutes, or 30 for every service except Plex; use the `homeassistant.update_entity` action on one of
-the sensors to refresh sooner.
+refresh every 15 minutes, or 30 for every service except Plex, or
+[when you ask for it](#refresh-the-lists).
 
 Everyone who can sign in to your Home Assistant can see the lists.
+
+## Refresh the lists
+
+Select the round arrow on the [card](#card) to read the lists of all services right
+away. Automations can do the same with the action `watch_hub.refresh`, for example
+when the TV turns on:
+
+```yaml
+triggers:
+  - trigger: state
+    entity_id: media_player.living_room
+    from: "off"
+actions:
+  - action: watch_hub.refresh
+```
+
+Set `config_entry_id` to refresh a single service. The action fails when a service
+couldn't be read. Requests within 10 seconds of the last refresh of a service are
+combined into one, to go easy on the services.
 
 ## Add a service
 

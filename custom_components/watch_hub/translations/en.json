@@ -213,6 +213,16 @@
     }
   },
   "services": {
+    "refresh": {
+      "name": "Refresh the lists",
+      "description": "Reads the lists from the services now, instead of at the next regular update.",
+      "fields": {
+        "config_entry_id": {
+          "name": "Service",
+          "description": "The service to refresh. Leave it out for all services."
+        }
+      }
+    },
     "mark_seen": {
       "name": "Mark as seen",
       "description": "Keeps a title off the watchlist. A series returns when there is a new episode.",
@@ -261,6 +271,12 @@
     }
   },
   "exceptions": {
+    "nothing_to_refresh": {
+      "message": "There is no running service to refresh."
+    },
+    "not_refreshed": {
+      "message": "Couldn't refresh {services}. The Home Assistant log has the reason."
+    },
     "not_on_watchlist": {
       "message": "\"{title}\" isn't on a watchlist, or was already marked as seen."
     },

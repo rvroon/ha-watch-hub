@@ -1,11 +1,13 @@
-"""Actions to play titles and mark them as seen, for automations and scripts."""
+"""Actions to refresh the lists and to play or mark titles, for automations."""
 
 from __future__ import annotations
+
+import asyncio
 
 import voluptuous as vol
 from homeassistant.const import ATTR_ENTITY_ID
 from homeassistant.core import HomeAssistant, ServiceCall, callback
-from homeassistant.exceptions import ServiceValidationError
+from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 from homeassistant.helpers import config_validation as cv
 
 from .const import DOMAIN
@@ -17,6 +19,7 @@ ATTR_CONFIG_ENTRY_ID = "config_entry_id"
 ATTR_TITLE = "title"
 
 SERVICE_PLAY = "play"
+SERVICE_REFRESH = "refresh"
 SERVICE_MARK_SEEN = "mark_seen"
 SERVICE_UNMARK_SEEN = "unmark_seen"
 
@@ -26,6 +29,7 @@ SCHEMA = vol.Schema(
         vol.Optional(ATTR_CONFIG_ENTRY_ID): cv.string,
     }
 )
+REFRESH_SCHEMA = vol.Schema({vol.Optional(ATTR_CONFIG_ENTRY_ID): cv.string})
 PLAY_SCHEMA = SCHEMA.extend({vol.Required(ATTR_ENTITY_ID): cv.entity_id})
 
 
@@ -87,6 +91,34 @@ def async_register_services(hass: HomeAssistant) -> None:
             context=call.context,
         )
 
+    async def refresh(call: ServiceCall) -> None:
+        entry_id = call.data.get(ATTR_CONFIG_ENTRY_ID)
+        entries = [
+            entry
+            for entry in async_loaded_services(hass)
+            if entry_id in (None, entry.entry_id)
+        ]
+        if not entries:
+            raise ServiceValidationError(
+                translation_domain=DOMAIN, translation_key="nothing_to_refresh"
+            )
+        # A request, so that repeated ones don't flood the services
+        await asyncio.gather(
+            *(entry.runtime_data.async_request_refresh() for entry in entries)
+        )
+        failed = [
+            entry.title
+            for entry in entries
+            if not entry.runtime_data.last_update_success
+        ]
+        if failed:
+            raise HomeAssistantError(
+                translation_domain=DOMAIN,
+                translation_key="not_refreshed",
+                translation_placeholders={"services": ", ".join(failed)},
+            )
+
     hass.services.async_register(DOMAIN, SERVICE_PLAY, play, PLAY_SCHEMA)
+    hass.services.async_register(DOMAIN, SERVICE_REFRESH, refresh, REFRESH_SCHEMA)
     for service in (SERVICE_MARK_SEEN, SERVICE_UNMARK_SEEN):
         hass.services.async_register(DOMAIN, service, set_seen, SCHEMA)
