@@ -1,0 +1,22 @@
+mark_seen:
+  fields:
+    title:
+      required: true
+      example: Severance
+      selector:
+        text:
+    config_entry_id:
+      selector:
+        config_entry:
+          integration: watch_hub
+unmark_seen:
+  fields:
+    title:
+      required: true
+      example: Severance
+      selector:
+        text:
+    config_entry_id:
+      selector:
+        config_entry:
+          integration: watch_hub

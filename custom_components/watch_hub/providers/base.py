@@ -49,6 +49,8 @@ class WatchData:
 
     continue_watching: list[WatchItem] = field(default_factory=list)
     watchlist: list[WatchItem] = field(default_factory=list)
+    # Split off from the watchlist by Watch Hub, not by the service
+    seen: list[WatchItem] = field(default_factory=list)
 
 
 def release_year(value: Any) -> int | None:

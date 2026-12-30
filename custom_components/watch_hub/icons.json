@@ -4,5 +4,9 @@
       "continue_watching": { "default": "mdi:play-circle-outline" },
       "watchlist": { "default": "mdi:bookmark-multiple-outline" }
     }
+  },
+  "services": {
+    "mark_seen": { "service": "mdi:check" },
+    "unmark_seen": { "service": "mdi:undo" }
   }
 }

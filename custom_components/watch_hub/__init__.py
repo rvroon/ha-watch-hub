@@ -20,6 +20,8 @@ from .coordinator import (
     async_loaded_services,
 )
 from .imdb import DATA_IMDB, SERVICE, ImdbRatings
+from .seen import DATA_SEEN, SeenTitles
+from .services import async_register_services
 from .websocket import async_register
 
 CONFIG_SCHEMA = cv.config_entry_only_config_schema(DOMAIN)
@@ -41,7 +43,11 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
     )
     # Once, as an update replaces the file before the restart
     hass.data[DATA_CARD_URL] = await hass.async_add_executor_job(_card_url)
+    seen = SeenTitles(hass)
+    await seen.async_load()
+    hass.data[DATA_SEEN] = seen
     async_register(hass)
+    async_register_services(hass)
     return True
 
 
@@ -76,7 +82,7 @@ async def async_unload_entry(hass: HomeAssistant, entry: WatchHubConfigEntry) ->
     if entry.data[CONF_SERVICE] == SERVICE:
         hass.data.pop(DATA_IMDB, None)
         for service in async_loaded_services(hass):
-            service.runtime_data.async_show_ratings()
+            service.runtime_data.async_show()
         return True
 
     if not await hass.config_entries.async_unload_platforms(entry, PLATFORMS):
@@ -85,3 +91,9 @@ async def async_unload_entry(hass: HomeAssistant, entry: WatchHubConfigEntry) ->
     if not any(other.entry_id != entry.entry_id for other in others):
         remove_extra_js_url(hass, hass.data[DATA_CARD_URL])
     return True
+
+
+async def async_remove_entry(hass: HomeAssistant, entry: WatchHubConfigEntry) -> None:
+    """Forget which titles of a service were seen."""
+    if seen := hass.data.get(DATA_SEEN):
+        seen.forget_entry(entry.entry_id)

@@ -24,6 +24,7 @@ from custom_components.watch_hub.providers.plex import (
     continue_watching_item,
     watchlist_item,
 )
+from custom_components.watch_hub.tmdb import Tmdb, search_title
 
 KEY = "FAKE-SECRET-key"
 SHOW_GUID = "5d9c086c46115600200aa2fe"
@@ -112,10 +113,10 @@ OLD = {"date": "1984-12-14", "votes": 3000}
     ],
 )
 async def test_match(hass, sites, wanted, results, expected):
-    query = imdb.search_title(wanted)
+    query = search_title(wanted)
     sites.searches = {query: results}
     sites.ids = {each["id"]: f"tt000000{each['id']}" for each in results}
-    tmdb = imdb.Tmdb(imdb.async_get_clientsession(hass), KEY, "en-NL", "NL")
+    tmdb = Tmdb(imdb.async_get_clientsession(hass), KEY, "en-NL", "NL")
     found = await tmdb.async_find(wanted, ("Netflix",))
     assert found == (f"tt000000{expected}" if expected else None)
 
@@ -125,7 +126,7 @@ async def test_match_without_country(hass, sites):
     sites.searches = {"Dune": [result(1, votes=5, on=["Netflix"])]}
     sites.ids = {1: "tt0000001"}
     session = imdb.async_get_clientsession(hass)
-    assert await imdb.Tmdb(session, KEY).async_find(item(), ("Netflix",))
+    assert await Tmdb(session, KEY).async_find(item(), ("Netflix",))
 
 
 @pytest.mark.parametrize(
@@ -140,7 +141,7 @@ async def test_match_without_country(hass, sites):
     ],
 )
 def test_search_title(title, kind, expected):
-    assert imdb.search_title(item(title, kind)) == expected
+    assert search_title(item(title, kind)) == expected
 
 
 def test_release_year():
@@ -465,8 +466,8 @@ async def test_add(hass, plex, sites):
 
 async def test_both_kinds_of_key(sites, hass):
     session = imdb.async_get_clientsession(hass)
-    await imdb.Tmdb(session, "short").async_check()
-    await imdb.Tmdb(session, "e" * 200).async_check()
+    await Tmdb(session, "short").async_check()
+    await Tmdb(session, "e" * 200).async_check()
     (_, short, _, _), (_, long, _, headers) = sites.mock.mock_calls
     assert short.query["api_key"] == "short"
     assert "api_key" not in long.query

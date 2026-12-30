@@ -211,5 +211,43 @@
         "unit_of_measurement": "titles"
       }
     }
+  },
+  "services": {
+    "mark_seen": {
+      "name": "Mark as seen",
+      "description": "Keeps a title off the watchlist. A series returns when there is a new episode.",
+      "fields": {
+        "title": {
+          "name": "Title",
+          "description": "The title as Watch Hub shows it."
+        },
+        "config_entry_id": {
+          "name": "Service",
+          "description": "The service to mark it on. Leave it out for all services."
+        }
+      }
+    },
+    "unmark_seen": {
+      "name": "Put back on the watchlist",
+      "description": "Shows a title that was marked as seen again.",
+      "fields": {
+        "title": {
+          "name": "Title",
+          "description": "The title as Watch Hub shows it."
+        },
+        "config_entry_id": {
+          "name": "Service",
+          "description": "The service to put it back on. Leave it out for all services."
+        }
+      }
+    }
+  },
+  "exceptions": {
+    "not_on_watchlist": {
+      "message": "\"{title}\" isn't on a watchlist, or was already marked as seen."
+    },
+    "not_seen": {
+      "message": "\"{title}\" isn't marked as seen."
+    }
   }
 }

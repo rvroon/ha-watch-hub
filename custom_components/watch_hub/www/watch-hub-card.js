@@ -5,6 +5,9 @@ const SECTIONS = [
   { key: "watchlist", label: "Watchlist", empty: "Nothing saved to watch." },
 ];
 
+/* Takes the place of the watchlist when it is asked for. */
+const SEEN = { key: "seen", label: "Seen" };
+
 /* Icons of the custom-brand-icons package, by service. */
 const ICONS = {
   apple_tv: "phu:apple-tv",
@@ -60,6 +63,15 @@ const STYLE = `
              border-radius: 6px; background: rgba(0, 0, 0, 0.75); color: #fff; --mdc-icon-size: 23px; }
   .service ha-icon { display: block; height: 23px; }
   .rating span { color: #f5c518; }
+  /* Covers the poster, to put the button in its corner */
+  .corner { position: absolute; top: 0; inset-inline: 0; aspect-ratio: 2 / 3; pointer-events: none; }
+  .corner button { position: absolute; bottom: 6px; inset-inline-end: 6px; display: grid; place-items: center;
+                   width: 36px; height: 36px; padding: 0; border: 0; background: rgba(0, 0, 0, 0.75);
+                   color: #fff; pointer-events: auto; --mdc-icon-size: 22px; }
+  .corner button:disabled { opacity: 0.5; cursor: default; }
+  .corner ha-icon { display: block; height: 22px; }
+  .buttons { display: flex; flex-wrap: wrap; gap: 8px; }
+  .hint { margin-bottom: 10px; }
   .heading { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between;
              gap: 4px 12px; margin: 20px 0 10px; }
   .heading h3 { margin: 0; }
@@ -140,6 +152,7 @@ class WatchHubCard extends HTMLElement {
     this.attachShadow({ mode: "open" });
     this._services = null;
     this._filter = null;
+    this._showSeen = false;
     this._signed = new Map();
   }
 
@@ -235,7 +248,36 @@ class WatchHubCard extends HTMLElement {
     }
   }
 
-  _tile(item, { watching, landscape, showService }) {
+  /* Marks a title as seen, or puts it back. The new lists arrive by themselves. */
+  _seenButton(item, seen) {
+    const label = seen ? "Seen it" : "Put back";
+    const button = el(
+      "button",
+      { type: "button", title: label, ariaLabel: `${label}: ${item.title}` },
+      el("ha-icon", { icon: seen ? "mdi:check" : "mdi:undo", ariaHidden: "true" }),
+    );
+    button.addEventListener("click", async () => {
+      button.disabled = true;
+      try {
+        await this._hass.callWS({
+          type: "watch_hub/set_seen",
+          entry_id: item.service.entry_id,
+          item_id: item.id,
+          seen,
+        });
+        this.shadowRoot.querySelector(".seen")?.focus();
+      } catch {
+        button.disabled = false;
+        const message = `Couldn't change "${item.title}". Try again after the lists refresh.`;
+        this.dispatchEvent(
+          new CustomEvent("hass-notification", { detail: { message }, bubbles: true, composed: true }),
+        );
+      }
+    });
+    return el("div", { className: "corner" }, button);
+  }
+
+  _tile(item, { key, watching, landscape, showService }) {
     const art = el("div", { className: "art" });
     art.append(el("div", { className: "fallback", textContent: item.title, ariaHidden: "true" }));
     const source = landscape ? item.image || item.poster : item.poster || item.image;
@@ -268,19 +310,25 @@ class WatchHubCard extends HTMLElement {
       el("div", { className: "title", textContent: item.title }),
       ...details.map((textContent) => el("div", { className: "detail", textContent })),
     );
-    return el("div", { className: "tile" }, link, rating(item));
+    return el(
+      "div",
+      { className: "tile" },
+      link,
+      rating(item),
+      !watching && this._seenButton(item, key === "watchlist"),
+    );
   }
 
   _section({ key, label, empty }, services, showService) {
     // Take turns, so one service with a long list doesn't push out the others
     const lists = services.map((service) =>
-      service[key].map((item) => ({ ...item, service })),
+      (service[key] || []).map((item) => ({ ...item, service })),
     );
     const items = [];
     for (let i = 0; i < Math.max(0, ...lists.map((list) => list.length)); i += 1) {
       items.push(...lists.filter((list) => i < list.length).map((list) => list[i]));
     }
-    const sortable = key === "watchlist" && items.some((item) => item.imdb_rating != null);
+    const sortable = key !== "continue_watching" && items.some((item) => item.imdb_rating != null);
     if (sortable && this._byRating) {
       items.sort((a, b) => (b.imdb_rating ?? -1) - (a.imdb_rating ?? -1));
     }
@@ -300,15 +348,27 @@ class WatchHubCard extends HTMLElement {
         this.shadowRoot.querySelector(".sort")?.focus();
       });
     }
+    let seen = null;
+    const seenCount = services.reduce((sum, service) => sum + (service.seen || []).length, 0);
+    if (!watching && seenCount) {
+      seen = el("button", { type: "button", className: "seen", textContent: `Seen (${seenCount})` });
+      seen.setAttribute("aria-pressed", String(this._showSeen));
+      seen.addEventListener("click", () => {
+        this._showSeen = !this._showSeen;
+        this._render();
+        this.shadowRoot.querySelector(".seen")?.focus();
+      });
+    }
     return el(
       "section",
       {},
-      el("div", { className: "heading" }, heading, sort),
+      el("div", { className: "heading" }, heading, el("div", { className: "buttons" }, sort, seen)),
+      key === "seen" && el("p", { className: "hint", textContent: "Series return when there is a new episode." }),
       shown.length
         ? el(
             "div",
             { className: landscape ? "row" : "grid" },
-            ...shown.map((item) => this._tile(item, { watching, landscape, showService })),
+            ...shown.map((item) => this._tile(item, { key, watching, landscape, showService })),
           )
         : el("p", { textContent: empty }),
     );
@@ -360,9 +420,11 @@ class WatchHubCard extends HTMLElement {
       if (stale.length) {
         notice(`Couldn't update ${stale.join(", ")}. Showing the last known lists.`);
       }
+      if (!active.some(({ seen }) => seen?.length)) this._showSeen = false;
       for (const section of SECTIONS) {
         if (["both", section.key].includes(this._config.show)) {
-          card.append(this._section(section, active, services.length > 1));
+          const shown = section.key === "watchlist" && this._showSeen ? SEEN : section;
+          card.append(this._section(shown, active, services.length > 1));
         }
       }
     }
