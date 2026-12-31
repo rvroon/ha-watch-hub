@@ -64,6 +64,7 @@ class FakePrimeVideo:
         self.switch_works = True
         self.landing = None
         self.refuse_token = False
+        self.history = []
         self.calls = []
         self.watching = row(
             [
@@ -148,6 +149,16 @@ class FakePrimeVideo:
             return self.html({"content": {"baseOutput": {"containers": rows}}}), URL(
                 url
             )
+        if url.endswith("/region/eu/api/getWatchHistorySettingsPage"):
+            if self.history is None:
+                raise HttpError("Prime Video", 403)
+            args = json.loads(kwargs["params"]["widgetArgs"])
+            page = int(args.get("nextToken", 0))
+            content = {"titles": self.history[page : page + 1]}
+            if page + 1 < len(self.history):
+                content["nextToken"] = str(page + 1)
+            widgets = [{"content": None}, {"content": {"content": content}}]
+            return json.dumps({"widgets": widgets}), URL(url)
         assert method == "POST"
         if url.endswith("/profiles/switch"):
             assert data["csrfToken"] == SECRET
@@ -419,3 +430,35 @@ async def test_repeated_parameters_are_sent(hass, socket_enabled, aiohttp_server
     )
     answer = await provider._api(str(server.make_url("/")), pv.API_PARAMS)
     assert answer == {"features": ["integration", "HorizontalPagination"]}
+
+
+async def test_last_watched(hass, prime_entry, site, freezer):
+    freezer.move_to("2026-06-15T12:00:00+00:00")
+
+    def viewed(number, day, *children):
+        time = None if children else (1_780_000_000 + day) * 1000
+        title_id = f"amzn1.dv.gti.{number}"
+        return {"gti": title_id, "time": time, "children": list(children)}
+
+    site.history = [
+        {"date": "x", "titles": [viewed(1, 0, viewed(50, 9), viewed(51, 5))]},
+        {"date": "y", "titles": [viewed(1, 0, viewed(52, 3)), viewed(3, 2)]},
+        {"date": "z", "titles": [viewed(60, 1)]},
+    ]
+    coordinator = prime_entry.runtime_data
+    await coordinator.async_refresh()
+    times = [item.last_watched for item in coordinator.data.continue_watching]
+    # The second was never watched, so it goes by its place: just before the third
+    assert times == [1_780_000_009, 1_780_000_003, 1_780_000_002]
+    details = await async_get_config_entry_diagnostics(hass, prime_entry)
+    assert details["details"]["watch_history"]["found"] == 2
+
+
+async def test_lists_without_watch_history(hass, prime_entry, site):
+    site.history = None
+    coordinator = prime_entry.runtime_data
+    await coordinator.async_refresh()
+    assert coordinator.last_update_success
+    assert len(coordinator.data.continue_watching) == 3
+    details = await async_get_config_entry_diagnostics(hass, prime_entry)
+    assert "403" in details["details"]["watch_history"]["error"]

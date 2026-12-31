@@ -33,6 +33,7 @@ class WatchTimes:
         # By config entry and by id of the title. Each holds:
         # - episode and progress: how far it was the last time
         # - changed: when that changed, None when it didn't since the first time
+        # - estimate: when it was watched, going by its place on the list
         # - missing: since when it is not on the list, if so
         self._entries: dict[str, dict[str, dict[str, Any]]] = {}
 
@@ -85,15 +86,49 @@ class WatchTimes:
             elif now - titles[item_id]["missing"] >= FORGET_AFTER:
                 del titles[item_id]
                 changed = True
+        if self._estimate(titles, items):
+            changed = True
         if changed:
             self._save()
 
         return [
             item
             if item.last_watched
-            else replace(item, last_watched=titles[item.id]["changed"])
+            else replace(
+                item,
+                last_watched=titles[item.id]["changed"]
+                or titles[item.id].get("estimate"),
+            )
             for item in items
         ]
+
+    @staticmethod
+    def _estimate(titles: dict[str, dict[str, Any]], items: list[WatchItem]) -> bool:
+        """Give titles of which nothing is known the time of their neighbour.
+
+        Services put what was watched last first. This happens once for a title, as
+        it would otherwise move along when its neighbour is watched again.
+        """
+        estimated = False
+        for index, item in enumerate(items):
+            title = titles[item.id]
+            if item.last_watched or title["changed"] or "estimate" in title:
+                continue
+            # First the title below, as this one was watched after that
+            for step, others in ((1, items[index + 1 :]), (-1, items[:index][::-1])):
+                known = next(
+                    (
+                        (distance, other.last_watched)
+                        for distance, other in enumerate(others, 1)
+                        if other.last_watched
+                    ),
+                    None,
+                )
+                if known:
+                    title["estimate"] = known[1] + step * known[0]
+                    estimated = True
+                    break
+        return estimated
 
     @callback
     def forget_entry(self, entry_id: str) -> None:

@@ -11,6 +11,7 @@ contents and request parameters that hold tokens.
 from __future__ import annotations
 
 import json
+import logging
 import re
 from collections import Counter
 from collections.abc import Awaitable, Callable, Mapping
@@ -36,7 +37,11 @@ from .web import (
     read_cookies,
     send,
     time_fields,
+    timestamp,
+    with_times,
 )
+
+_LOGGER = logging.getLogger(__name__)
 
 BASE_URL = "https://www.primevideo.com"
 APP_URL = "https://app.primevideo.com"
@@ -65,9 +70,11 @@ MAX_ITEM_PAGES = 20
 # Continue Watching is near the top. It is left out when it is empty, so don't
 # go through the whole home page to find that out.
 MAX_ROW_PAGES = 1
+MAX_HISTORY_PAGES = 4
 
 KINDS = {"Movie": "movie", "TV Show": "show"}
 
+_REGION_RE = re.compile(r"/region/\w+")
 _PAGE_DATA_RE = re.compile(
     r'<script[^>]*id="dv-web-page-hydration-data"[^>]*>(.*?)</script>', re.DOTALL
 )
@@ -239,6 +246,24 @@ def parse_item(item: dict[str, Any], *, with_progress: bool) -> WatchItem | None
     )
 
 
+def _history_times(entries: Any, times: dict[str, float]) -> float:
+    """Collect when each title was last watched, and return the last one of all.
+
+    Days hold seasons and films, and seasons hold episodes.
+    """
+    latest = 0.0
+    for entry in dicts(entries):
+        watched = max(
+            timestamp(entry.get("time")) or 0,
+            _history_times(entry.get("titles"), times),
+            _history_times(entry.get("children"), times),
+        )
+        if watched and (title_id := entry.get("gti")):
+            times[str(title_id)] = max(watched, times.get(str(title_id), 0))
+        latest = max(latest, watched)
+    return latest
+
+
 def _find_continue_watching(rows: list[dict[str, Any]]) -> dict[str, Any] | None:
     return next((row for row in rows if row.get("isContinueWatching") is True), None)
 
@@ -266,6 +291,7 @@ class PrimeVideoProvider(WebProvider):
         self._profile_id = profile_id
         self._run = run_in_executor
         self._rows_seen: list[dict[str, Any]] = []
+        self._history: dict[str, Any] = {}
         self._cards_seen: dict[str, dict[str, int]] = {}
 
     @override
@@ -309,12 +335,13 @@ class PrimeVideoProvider(WebProvider):
         if not isinstance(rows, list):
             raise ProviderError("The Prime Video watchlist could not be read")
         grid = next(iter(dicts(rows)), None)
+        items = (
+            await self._row_items(watching, "home", with_progress=True)
+            if watching
+            else []
+        )
         return WatchData(
-            continue_watching=(
-                await self._row_items(watching, "home", with_progress=True)
-                if watching
-                else []
-            ),
+            continue_watching=with_times(items, await self._watch_times(home, items)),
             watchlist=(
                 await self._row_items(grid, "Watchlist", with_progress=False)
                 if grid
@@ -337,7 +364,59 @@ class PrimeVideoProvider(WebProvider):
 
     def diagnostics(self) -> dict[str, Any]:
         """Return what the last update found, without naming titles."""
-        return {"rows": self._rows_seen, "cards": self._cards_seen}
+        return {
+            "rows": self._rows_seen,
+            "cards": self._cards_seen,
+            "watch_history": self._history,
+        }
+
+    async def _watch_times(
+        self, home: Page, items: list[WatchItem]
+    ) -> dict[str, float]:
+        """Read from the watch history when titles were last watched.
+
+        The lists don't tell. They are fine without, so an error is no problem.
+        """
+        times: dict[str, float] = {}
+        wanted = {item.id for item in items}
+        self._history = {"read": 0, "error": None}
+        # The history is kept per region, which is in the links of the page
+        region = next(
+            (m[0] for p in home.profiles if (m := _REGION_RE.match(p.switch_path))), ""
+        )
+        args: dict[str, str] = {}
+        for _ in range(MAX_HISTORY_PAGES):
+            if wanted <= times.keys():
+                break
+            try:
+                text, _ = await self._request(
+                    "GET",
+                    f"{BASE_URL}{region}/api/getWatchHistorySettingsPage",
+                    params={"widgetArgs": json.dumps(args)},
+                    headers={
+                        "Accept": "application/json",
+                        "X-Requested-With": "XMLHttpRequest",
+                    },
+                )
+                answer = parse_json(self.name, text)
+            except ProviderError as err:
+                _LOGGER.debug("The watch history could not be read: %s", err)
+                self._history["error"] = str(err)
+                break
+            seen: dict[str, float] = {}
+            token = None
+            for widget in dicts(dig(answer, "widgets")):
+                content = dig(widget, "content", "content")
+                _history_times(dig(content, "titles"), seen)
+                token = dig(content, "nextToken") or token
+            self._history["read"] += len(seen)
+            for title_id in wanted & seen.keys():
+                times[title_id] = max(seen[title_id], times.get(title_id, 0))
+            if not token:
+                break
+            args = {"nextToken": str(token)}
+        self._history["found"] = len(times)
+        return times
 
     # Requests
 

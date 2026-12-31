@@ -7,7 +7,7 @@ import re
 import time
 from abc import abstractmethod
 from collections.abc import Collection
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime, timedelta
 from http.cookies import CookieError, SimpleCookie
 from typing import Any, ClassVar, override
@@ -18,7 +18,7 @@ from homeassistant.helpers.aiohttp_client import async_create_clientsession
 from yarl import URL
 
 from ..const import CONF_COOKIES
-from .base import Provider, ProviderAuthError, ProviderError, WatchData
+from .base import Provider, ProviderAuthError, ProviderError, WatchData, WatchItem
 
 TIMEOUT = aiohttp.ClientTimeout(total=30)
 # Some websites serve another page, without the data, to browsers they don't know
@@ -100,6 +100,11 @@ def timestamp(value: Any) -> float | None:
     seconds = value / 1000 if value > 100_000_000_000 else value
     # Anything outside 2000 and tomorrow is something else, such as a length
     return seconds if 946_684_800 < seconds < time.time() + 86_400 else None
+
+
+def with_times(items: list[WatchItem], times: dict[str, float]) -> list[WatchItem]:
+    """Return the titles with when they were last watched, by id."""
+    return [replace(item, last_watched=times.get(item.id)) for item in items]
 
 
 def time_fields(entries: list[Any]) -> dict[str, Any]:

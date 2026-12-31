@@ -53,6 +53,27 @@ async def test_time_of_the_service_goes_first(hass, freezer):
     assert times(watched, item("a", 50, last_watched=7.0)) == [7]
 
 
+async def test_neighbour_when_nothing_is_known(hass, freezer):
+    watched = WatchTimes(hass)
+    titles = [item("a"), item("b"), item("c", last_watched=500), item("d")]
+    assert times(watched, *titles) == [502, 501, 500, 499]
+    freezer.tick(60)
+    # The estimates stay when the neighbour is watched again
+    titles[2] = item("c", last_watched=900)
+    assert times(watched, *titles) == [502, 501, 900, 499]
+    # And make way for what is known
+    titles[3] = item("d", 50)
+    assert times(watched, *titles) == [502, 501, 900, NOW + 60]
+
+
+async def test_no_estimate_from_a_change(hass, freezer):
+    watched = WatchTimes(hass)
+    times(watched, item("a"), item("b"))
+    freezer.tick(60)
+    # That "a" was watched now says nothing about "b"
+    assert times(watched, item("a", 20), item("b")) == [NOW + 60, None]
+
+
 async def test_return_after_a_hiccup_is_not_watching(hass, freezer):
     watched = WatchTimes(hass)
     times(watched, item("a"), item("b"))
@@ -96,9 +117,9 @@ async def test_plex_tells(hass, entry, server, freezer):
     freezer.tick(timedelta(minutes=1))
     await entry.runtime_data.async_refresh()
     watching = entry.runtime_data.as_dict()["continue_watching"]
-    assert [i["last_watched"] for i in watching] == [None, NOW - 500]
+    assert [i["last_watched"] for i in watching] == [NOW - 499, NOW - 500]
     details = await async_get_config_entry_diagnostics(hass, entry)
-    assert details["last_watched"] == {"known": 1, "fields_with_a_time": {}}
+    assert details["last_watched"] == {"known": 2, "fields_with_a_time": {}}
 
 
 async def test_removed_service_is_forgotten(hass, entry):
