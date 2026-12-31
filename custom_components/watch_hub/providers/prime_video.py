@@ -35,6 +35,7 @@ from .web import (
     parse_json,
     read_cookies,
     send,
+    time_fields,
 )
 
 BASE_URL = "https://www.primevideo.com"
@@ -469,6 +470,8 @@ class PrimeVideoProvider(WebProvider):
         self._cards_seen[page_id] = dict(
             Counter(str(card.get("entityType")) for card in cards)
         )
+        if with_progress:
+            self.time_fields = time_fields(cards)
         items: dict[str, WatchItem] = {}
         for card in cards:
             if item := parse_item(card, with_progress=with_progress):

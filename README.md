@@ -316,6 +316,13 @@ Services add series you haven't started to Continue watching. Watch Hub leaves o
 at 0% of the first episode of the first season. Prime Video doesn't tell the episode, so
 there they stay.
 
+Continue watching starts with what you watched last, whatever the service. Apple TV,
+Netflix, Plex and SkyShowtime tell when that was, and so does HBO Max for an episode you
+started. The others don't: Prime Video, Videoland, and HBO Max for the next episode of a
+series. Those titles start with an estimate, going by their place on the list of the
+service. From then on Watch Hub uses the moment it sees the progress or the episode
+change, which can be up to half an hour late.
+
 A service that is blocked or away for a while keeps its last lists, and is tried again at
 the next refresh. Home Assistant only asks you to sign in again when the service itself
 refuses the session.

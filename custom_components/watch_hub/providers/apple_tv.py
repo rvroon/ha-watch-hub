@@ -38,6 +38,8 @@ from .web import (
     parse_json,
     plain_session,
     send,
+    time_fields,
+    timestamp,
 )
 
 BASE_URL = "https://tv.apple.com"
@@ -175,7 +177,7 @@ def parse_item(item: Any, *, with_progress: bool) -> WatchItem | None:
     elif kind == "Movie":
         title = title or dig(metadata, "movieTitle")
 
-    episode = progress = minutes_left = None
+    episode = progress = minutes_left = last_watched = None
     if with_progress:
         if kind != "Movie":
             season, episode_number = (
@@ -191,6 +193,11 @@ def parse_item(item: Any, *, with_progress: bool) -> WatchItem | None:
             position = min(number(dig(event, "playCursorInSeconds")), total)
             progress = round(100 * position / total)
             minutes_left = round((total - position) / 60)
+        # The time of the title itself is what Apple sorts by. It is the only one of
+        # an episode that is next.
+        last_watched = timestamp(dig(event, "occurredAt")) or timestamp(
+            item.get("timestamp")
+        )
 
     url = str(item.get("url") or "").partition("?")[0]
     if not url.startswith(f"{BASE_URL}/"):
@@ -211,6 +218,7 @@ def parse_item(item: Any, *, with_progress: bool) -> WatchItem | None:
         episode=episode,
         progress=progress,
         minutes_left=minutes_left,
+        last_watched=last_watched,
     )
 
 
@@ -266,11 +274,10 @@ class AppleTvProvider(WebProvider):
         config = await self._sign_in()
         up_next = await self._shelf(config, UP_NEXT)
         self._contexts = Counter(str(dig(item, "context")) for item in up_next)
+        watching = [item for item in up_next if dig(item, "context") != ON_WATCHLIST]
+        self.time_fields = time_fields(watching)
         return WatchData(
-            continue_watching=self._parse(
-                [item for item in up_next if dig(item, "context") != ON_WATCHLIST],
-                with_progress=True,
-            ),
+            continue_watching=self._parse(watching, with_progress=True),
             watchlist=self._parse(
                 await self._shelf(config, WATCHLIST), with_progress=False
             ),

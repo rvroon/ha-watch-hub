@@ -52,6 +52,7 @@ class FakeNetflix:
         self.status = "CURRENT_MEMBER"
         self.my_list_label = "My List"
         self.refused = set()
+        self.activity = []
         self.calls = []
         self.rows = {
             "cw": [
@@ -147,6 +148,15 @@ class FakeNetflix:
         if url.endswith("/profiles/switch"):
             self.active = kwargs["params"]["switchProfileGuid"]
             return "{}", URL(url)
+        if url == nf.ACTIVITY_URL:
+            if self.activity is None:
+                raise nf.HttpError("Netflix", 401)
+            assert json.loads(kwargs["data"]["param"]) == {"guid": self.active}
+            _, _, page, size = json.loads(kwargs["params"]["callPath"])
+            viewed = self.activity[page * size : (page + 1) * size]
+            value = {"viewedItems": viewed}
+            graph = {"aui": {"viewingActivity": {"value": value}}}
+            return json.dumps({"jsonGraph": graph}), URL(url)
         assert url == nf.GRAPHQL_URL
         assert kwargs["headers"]["x-netflix.request.client.user.guid"] == self.active
         return json.dumps(self.graphql(kwargs["json"])), URL(url)
@@ -417,3 +427,35 @@ def test_javascript_escapes_match_a_real_engine():
     expected = json.loads(run.stdout)
     assert nf.decode_js_string(literal) == expected
     assert json.loads('"' + nf.js_object_to_json(literal) + '"') == expected
+
+
+async def test_last_watched(hass, netflix_entry, site, freezer):
+    freezer.move_to("2026-06-15T12:00:00+00:00")
+    # The newest first. The film is on the second page, and the rest isn't read.
+    site.activity = [
+        {"date": 1_781_000_000_000, "movieID": 77, "series": 1},
+        {"date": 1_780_000_000_000, "movieID": 78, "series": 1},
+        *({"date": 1_779_000_000_000, "movieID": 900 + i} for i in range(50)),
+        {"date": 1_778_000_000_000, "movieID": 2},
+        *({"date": 1_777_000_000_000, "movieID": 900 + i} for i in range(100)),
+    ]
+    site.calls.clear()
+    coordinator = netflix_entry.runtime_data
+    await coordinator.async_refresh()
+    times = [item.last_watched for item in coordinator.data.continue_watching]
+    assert times == [1_781_000_000, 1_778_000_000]
+    assert site.calls.count(("POST", nf.ACTIVITY_URL)) == 2
+    details = await async_get_config_entry_diagnostics(hass, netflix_entry)
+    activity = details["details"]["viewing_activity"]
+    assert activity == {"read": 100, "error": None, "found": 2}
+
+
+async def test_lists_without_viewing_activity(hass, netflix_entry, site):
+    site.activity = None
+    coordinator = netflix_entry.runtime_data
+    await coordinator.async_refresh()
+    # It doesn't ask to sign in again either
+    assert coordinator.last_update_success
+    assert len(coordinator.data.continue_watching) == 2
+    details = await async_get_config_entry_diagnostics(hass, netflix_entry)
+    assert "401" in details["details"]["viewing_activity"]["error"]

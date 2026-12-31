@@ -23,6 +23,7 @@ from .imdb import DATA_IMDB, ImdbRatings
 from .seen import DATA_SEEN, SeenTitles
 from .services import async_register_services
 from .tmdb import SERVICE
+from .watched import DATA_WATCHED, WatchTimes
 from .websocket import async_register
 
 CONFIG_SCHEMA = cv.config_entry_only_config_schema(DOMAIN)
@@ -47,6 +48,9 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
     seen = SeenTitles(hass)
     await seen.async_load()
     hass.data[DATA_SEEN] = seen
+    watched = WatchTimes(hass)
+    await watched.async_load()
+    hass.data[DATA_WATCHED] = watched
     async_register(hass)
     async_register_services(hass)
     return True
@@ -62,6 +66,9 @@ async def async_setup_entry(hass: HomeAssistant, entry: WatchHubConfigEntry) -> 
             service.runtime_data.async_start_rating()
         return True
 
+    # Before the lists, which take a while. A page that is opened while Home Assistant
+    # starts would otherwise have no card until it is reloaded.
+    add_extra_js_url(hass, hass.data[DATA_CARD_URL])
     coordinator = WatchHubCoordinator(hass, entry)
     await coordinator.async_config_entry_first_refresh()
     entry.runtime_data = coordinator
@@ -73,7 +80,6 @@ async def async_setup_entry(hass: HomeAssistant, entry: WatchHubConfigEntry) -> 
     entry.async_on_unload(entry.async_on_state_change(coordinator.async_notify_cards))
     entry.async_on_unload(coordinator.async_notify_cards)
 
-    add_extra_js_url(hass, hass.data[DATA_CARD_URL])
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
     return True
 
@@ -95,6 +101,8 @@ async def async_unload_entry(hass: HomeAssistant, entry: WatchHubConfigEntry) ->
 
 
 async def async_remove_entry(hass: HomeAssistant, entry: WatchHubConfigEntry) -> None:
-    """Forget which titles of a service were seen."""
+    """Forget which titles of a service were seen, and when."""
     if seen := hass.data.get(DATA_SEEN):
         seen.forget_entry(entry.entry_id)
+    if watched := hass.data.get(DATA_WATCHED):
+        watched.forget_entry(entry.entry_id)

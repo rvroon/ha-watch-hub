@@ -34,11 +34,16 @@ from .web import (
     WebProvider,
     check_status,
     cookie_session,
+    dicts,
     dig,
     episode_label,
     number,
+    parse_json,
     read_cookies,
     send,
+    time_fields,
+    timestamp,
+    with_times,
 )
 
 _LOGGER = logging.getLogger(__name__)
@@ -103,6 +108,16 @@ _SIMPLE_ESCAPES = {
     "\r": "",
     "\r\n": "",
 }
+
+
+# What the page with the viewing activity uses
+ACTIVITY_URL = f"{BASE_URL}/api/aui/pathEvaluator/web/%5E2.0.0"
+ACTIVITY_ROUTING = json.dumps(
+    {"path": "/nq/aui/endpoint/%5E1.0.0-web/pathEvaluator", "control_tag": "auinqweb"},
+    separators=(",", ":"),
+)
+ACTIVITY_PAGE_SIZE = 50
+MAX_ACTIVITY_PAGES = 4
 
 
 class QueryRefusedError(ProviderError):
@@ -424,6 +439,7 @@ class NetflixProvider(WebProvider):
         self._scripts_read: set[str] = set()
         self._query_ids: dict[str, str] = {}
         self._rows_seen: list[dict[str, Any]] = []
+        self._activity: dict[str, Any] = {}
 
     @override
     @classmethod
@@ -486,10 +502,9 @@ class NetflixProvider(WebProvider):
         # Netflix leaves out a row that is empty, so no row means no titles
         watching = next((row for row in rows if _is_continue_watching(row)), None)
         my_list = _find_my_list(rows)
+        items = await self._row_items(watching, with_progress=True) if watching else []
         return WatchData(
-            continue_watching=(
-                await self._row_items(watching, with_progress=True) if watching else []
-            ),
+            continue_watching=with_times(items, await self._watch_times(page, items)),
             watchlist=(
                 await self._row_items(my_list, with_progress=False) if my_list else []
             ),
@@ -515,8 +530,66 @@ class NetflixProvider(WebProvider):
         """Return what the last update found on the home page."""
         return {
             "rows": self._rows_seen,
+            "viewing_activity": self._activity,
             "query_ids_from_website": sorted(self._query_ids),
         }
+
+    async def _watch_times(
+        self, page: BrowsePage, items: list[WatchItem]
+    ) -> dict[str, float]:
+        """Read from the viewing activity when titles were last watched.
+
+        The lists don't tell. They are fine without, so an error is no problem.
+        """
+        times: dict[str, float] = {}
+        wanted = {item.id for item in items}
+        self._activity = {"read": 0, "error": None}
+        for number_ in range(MAX_ACTIVITY_PAGES):
+            if wanted <= times.keys():
+                break
+            call = json.dumps(
+                ["aui", "viewingActivity", number_, ACTIVITY_PAGE_SIZE],
+                separators=(",", ":"),
+            )
+            try:
+                text, _ = await self._request(
+                    "POST",
+                    ACTIVITY_URL,
+                    params={
+                        "method": "call",
+                        "callPath": call,
+                        "falcor_server": "0.1.0",
+                    },
+                    data={"param": json.dumps({"guid": page.profile_id})},
+                    headers=self._api_headers(page)
+                    | {"x-netflix.request.routing": ACTIVITY_ROUTING},
+                )
+                answer = parse_json(self.name, text)
+            except ProviderError as err:
+                _LOGGER.debug("The viewing activity could not be read: %s", err)
+                self._activity["error"] = str(err)
+                break
+            viewed = dicts(
+                dig(
+                    answer,
+                    "jsonGraph",
+                    "aui",
+                    "viewingActivity",
+                    "value",
+                    "viewedItems",
+                )
+            )
+            if not viewed:
+                break
+            self._activity["read"] += len(viewed)
+            for entry in viewed:
+                if (watched := timestamp(entry.get("date"))) is None:
+                    continue
+                for video_id in (entry.get("series"), entry.get("movieID")):
+                    if (key := str(video_id)) in wanted:
+                        times[key] = max(watched, times.get(key, 0))
+        self._activity["found"] = len(times)
+        return times
 
     # Requests
 
@@ -686,6 +759,7 @@ class NetflixProvider(WebProvider):
         The cards of the browse page have no poster, so they aren't used.
         """
         items: dict[str, WatchItem] = {}
+        nodes: list[dict[str, Any]] = []
         cursor: str | None = None
         size, smaller_size = PAGE_SIZES
         for _ in range(MAX_ROW_PAGES):
@@ -708,6 +782,7 @@ class NetflixProvider(WebProvider):
             connection = dig(data, "node", "entities") or {}
             before = len(items)
             for node in _nodes({}, connection):
+                nodes.append(node)
                 if item := parse_item(node, with_progress=with_progress):
                     items.setdefault(item.id, item)
             cursor = (
@@ -717,6 +792,8 @@ class NetflixProvider(WebProvider):
             )
             if not cursor or len(items) == before:
                 break
+        if with_progress:
+            self.time_fields = time_fields(nodes)
         if not items:
             raise ProviderError("Netflix returned no titles for a row that has them")
         return list(items.values())

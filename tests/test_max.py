@@ -604,3 +604,14 @@ async def test_unknown_settings(fake, max_entry, config):
     await max_entry.runtime_data.async_refresh()
     error = max_entry.runtime_data.last_exception
     assert isinstance(error, UpdateFailed)
+
+
+@pytest.mark.parametrize("value", ["2026-05-28T20:26:40Z", 1_780_000_000_000])
+def test_last_watched(value):
+    document = _document()
+    item = _item(document, "my-stuff-page-rail-continue-watching", 0)
+    assert max_mod.parse_continue_watching_item(document, item).last_watched is None
+    history = document.related(item, "video")["attributes"]["viewingHistory"]
+    history["lastReportedTimestamp"] = value
+    found = max_mod.parse_continue_watching_item(document, item)
+    assert found.last_watched == 1_780_000_000

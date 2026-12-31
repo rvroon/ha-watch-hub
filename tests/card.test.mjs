@@ -59,6 +59,59 @@ test("services take turns in a list", async () => {
   assert.deepEqual(texts(".title"), ["Title a", "Title c", "Title b"]);
 });
 
+test("the last watched first, then what isn't known", async () => {
+  const { texts } = await show([
+    service("plex", { continue_watching: [title("a"), title("b", { last_watched: 100 })] }),
+    service("netflix", { continue_watching: [title("c", { last_watched: 200 }), title("d")] }),
+  ]);
+  assert.deepEqual(texts(".title"), ["Title c", "Title b", "Title a", "Title d"]);
+});
+
+test("tries again after a restart of Home Assistant", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const settle = () => new Promise((resolve) => setImmediate(resolve));
+  const { window } = new JSDOM("<!doctype html><body></body>", { runScripts: "outside-only" });
+  window.setTimeout = setTimeout;
+  window.clearTimeout = clearTimeout;
+  window.eval(SOURCE);
+  const card = window.document.createElement("watch-hub-card");
+  card.setConfig({});
+  let running = false;
+  let ready;
+  let tries = 0;
+  const connection = {
+    addEventListener: (_, listener) => (ready = listener),
+    removeEventListener: () => (ready = null),
+    subscribeMessage: async (callback, message, options) => {
+      tries += 1;
+      assert.equal(options.resubscribe, false);
+      if (!running) throw new Error("unknown_command");
+      queueMicrotask(() =>
+        callback({ services: [service("plex", { continue_watching: [title(`${tries}`)] })] }),
+      );
+      return () => {};
+    },
+  };
+  const shown = () => card.shadowRoot.textContent;
+  card.hass = { connection };
+  window.document.body.append(card);
+  await settle();
+  assert.match(shown(), /isn't running/);
+  // Home Assistant sends its state often, which is no reason to try each time
+  card.hass = { connection };
+  await settle();
+  assert.equal(tries, 1);
+  running = true;
+  t.mock.timers.tick(5000);
+  await settle();
+  assert.match(shown(), /Title 2/);
+  ready();
+  await settle();
+  assert.match(shown(), /Title 3/);
+  card.remove();
+  assert.equal(ready, null);
+});
+
 test("one service at a time", async () => {
   const { all, texts } = await show([
     service("plex", { watchlist: [title("a")] }),

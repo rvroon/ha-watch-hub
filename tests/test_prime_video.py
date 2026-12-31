@@ -231,7 +231,8 @@ def test_parse_cookies_without_sign_in(text):
 async def test_lists(hass, prime_entry, site):
     data = prime_entry.runtime_data.data
     show, upcoming, film = data.continue_watching
-    assert show.as_dict() == {
+    assert show.last_watched
+    assert show.as_dict() | {"last_watched": None} == {
         "id": "amzn1.dv.gti.1",
         "title": "Elle",
         "type": "show",
@@ -245,6 +246,7 @@ async def test_lists(hass, prime_entry, site):
         "catalog_id": None,
         "imdb_id": None,
         "imdb_rating": None,
+        "last_watched": None,
         "imdb_votes": None,
     }
     assert (upcoming.episode, upcoming.progress) == ("S2", None)
