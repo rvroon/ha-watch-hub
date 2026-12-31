@@ -59,6 +59,14 @@ test("services take turns in a list", async () => {
   assert.deepEqual(texts(".title"), ["Title a", "Title c", "Title b"]);
 });
 
+test("the last watched first, then what isn't known", async () => {
+  const { texts } = await show([
+    service("plex", { continue_watching: [title("a"), title("b", { last_watched: 100 })] }),
+    service("netflix", { continue_watching: [title("c", { last_watched: 200 }), title("d")] }),
+  ]);
+  assert.deepEqual(texts(".title"), ["Title c", "Title b", "Title a", "Title d"]);
+});
+
 test("one service at a time", async () => {
   const { all, texts } = await show([
     service("plex", { watchlist: [title("a")] }),

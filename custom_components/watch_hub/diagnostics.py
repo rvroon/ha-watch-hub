@@ -33,12 +33,17 @@ async def async_get_config_entry_diagnostics(
     coordinator: WatchHubCoordinator | None = getattr(entry, "runtime_data", None)
     if coordinator is None:
         return details
-    items = [*coordinator.data.continue_watching, *coordinator.data.watchlist]
+    watching = coordinator.data.continue_watching
+    items = [*watching, *coordinator.data.watchlist]
     return {
         **details,
         "last_update_success": coordinator.last_update_success,
         "last_error": str(coordinator.last_exception or "") or None,
-        "continue_watching": len(coordinator.data.continue_watching),
+        "continue_watching": len(watching),
+        "last_watched": {
+            "known": sum(1 for item in watching if item.last_watched),
+            "fields_with_a_time": dict(coordinator.provider.time_fields),
+        },
         "not_started": coordinator.not_started,
         "watchlist": len(coordinator.data.watchlist),
         "seen": coordinator.seen.diagnostics(entry.entry_id, coordinator.data),

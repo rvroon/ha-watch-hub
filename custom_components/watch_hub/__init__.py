@@ -23,6 +23,7 @@ from .imdb import DATA_IMDB, ImdbRatings
 from .seen import DATA_SEEN, SeenTitles
 from .services import async_register_services
 from .tmdb import SERVICE
+from .watched import DATA_WATCHED, WatchTimes
 from .websocket import async_register
 
 CONFIG_SCHEMA = cv.config_entry_only_config_schema(DOMAIN)
@@ -47,6 +48,9 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
     seen = SeenTitles(hass)
     await seen.async_load()
     hass.data[DATA_SEEN] = seen
+    watched = WatchTimes(hass)
+    await watched.async_load()
+    hass.data[DATA_WATCHED] = watched
     async_register(hass)
     async_register_services(hass)
     return True
@@ -95,6 +99,8 @@ async def async_unload_entry(hass: HomeAssistant, entry: WatchHubConfigEntry) ->
 
 
 async def async_remove_entry(hass: HomeAssistant, entry: WatchHubConfigEntry) -> None:
-    """Forget which titles of a service were seen."""
+    """Forget which titles of a service were seen, and when."""
     if seen := hass.data.get(DATA_SEEN):
         seen.forget_entry(entry.entry_id)
+    if watched := hass.data.get(DATA_WATCHED):
+        watched.forget_entry(entry.entry_id)

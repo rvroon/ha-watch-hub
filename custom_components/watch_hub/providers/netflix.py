@@ -39,6 +39,7 @@ from .web import (
     number,
     read_cookies,
     send,
+    time_fields,
 )
 
 _LOGGER = logging.getLogger(__name__)
@@ -686,6 +687,7 @@ class NetflixProvider(WebProvider):
         The cards of the browse page have no poster, so they aren't used.
         """
         items: dict[str, WatchItem] = {}
+        nodes: list[dict[str, Any]] = []
         cursor: str | None = None
         size, smaller_size = PAGE_SIZES
         for _ in range(MAX_ROW_PAGES):
@@ -708,6 +710,7 @@ class NetflixProvider(WebProvider):
             connection = dig(data, "node", "entities") or {}
             before = len(items)
             for node in _nodes({}, connection):
+                nodes.append(node)
                 if item := parse_item(node, with_progress=with_progress):
                     items.setdefault(item.id, item)
             cursor = (
@@ -717,6 +720,8 @@ class NetflixProvider(WebProvider):
             )
             if not cursor or len(items) == before:
                 break
+        if with_progress:
+            self.time_fields = time_fields(nodes)
         if not items:
             raise ProviderError("Netflix returned no titles for a row that has them")
         return list(items.values())

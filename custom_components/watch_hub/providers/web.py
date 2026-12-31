@@ -3,10 +3,12 @@
 from __future__ import annotations
 
 import json
+import re
+import time
 from abc import abstractmethod
 from collections.abc import Collection
 from dataclasses import dataclass, field
-from datetime import timedelta
+from datetime import UTC, datetime, timedelta
 from http.cookies import CookieError, SimpleCookie
 from typing import Any, ClassVar, override
 
@@ -27,6 +29,9 @@ USER_AGENT = (
 
 UNAUTHORIZED = 401
 FORBIDDEN = 403
+
+_ISO_TIME_RE = re.compile(r"\d{4}-\d\d-\d\dT\d\d:")
+_FIELD_RE = re.compile(r"[A-Za-z_][A-Za-z_]{0,39}")
 
 
 class HttpError(ProviderError):
@@ -77,6 +82,60 @@ def number(value: Any) -> int:
     if isinstance(value, bool) or not isinstance(value, int | float):
         return 0
     return int(value) if value > 0 else 0
+
+
+def timestamp(value: Any) -> float | None:
+    """Read a time in seconds or milliseconds, or an ISO one, as seconds."""
+    if isinstance(value, str) and _ISO_TIME_RE.match(value):
+        try:
+            parsed = datetime.fromisoformat(value)
+        except ValueError:
+            return None
+        # Without a zone it is most likely UTC
+        value = (parsed if parsed.tzinfo else parsed.replace(tzinfo=UTC)).timestamp()
+    elif isinstance(value, str) and value.isdecimal():
+        value = int(value)
+    if isinstance(value, bool) or not isinstance(value, int | float):
+        return None
+    seconds = value / 1000 if value > 100_000_000_000 else value
+    # Anything outside 2000 and tomorrow is something else, such as a length
+    return seconds if 946_684_800 < seconds < time.time() + 86_400 else None
+
+
+def time_fields(entries: list[Any]) -> dict[str, Any]:
+    """Tell which fields hold a time, to find out if a service tells the last one.
+
+    This is for the diagnostics, so it has the names of fields and no values.
+    """
+    found: dict[str, list[float]] = {}
+
+    def walk(value: Any, path: str, times: dict[str, float]) -> None:
+        if isinstance(value, dict):
+            for key, child in value.items():
+                # Leaves out keys that are an id
+                name = key if _FIELD_RE.fullmatch(str(key)) else "*"
+                walk(child, f"{path}.{name}" if path else name, times)
+        elif isinstance(value, list):
+            for child in value:
+                walk(child, f"{path}[]", times)
+        elif (seconds := timestamp(value)) is not None:
+            times.setdefault(path, seconds)
+
+    for entry in entries:
+        times: dict[str, float] = {}
+        walk(entry, "", times)
+        for path, seconds in times.items():
+            found.setdefault(path, []).append(seconds)
+    recently = time.time() - 30 * 86_400
+    return {
+        path: {
+            "titles": len(times),
+            "of": len(entries),
+            "last_30_days": sum(1 for seconds in times if seconds > recently),
+            "newest_first": times == sorted(times, reverse=True),
+        }
+        for path, times in sorted(found.items())
+    }
 
 
 def episode_label(season: Any, episode: Any, title: Any) -> str | None:

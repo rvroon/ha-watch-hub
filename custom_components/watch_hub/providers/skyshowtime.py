@@ -51,6 +51,7 @@ from .web import (
     plain_session,
     read_cookies,
     send,
+    time_fields,
 )
 
 BASE_URL = "https://www.skyshowtime.com"
@@ -250,6 +251,7 @@ class SkyShowtimeProvider(TokenProvider):
             raise ProviderError("SkyShowtime sent the lists in an unknown form")
         watchlist = rail_items(my_stuff, WATCHLIST_RAIL)
         continue_watching = rail_items(home, None)
+        self.time_fields = time_fields(continue_watching)
         self._rails_seen = {
             "watchlist": Counter(str(dig(i, "type")) for i in watchlist),
             "continue_watching": Counter(

@@ -6,6 +6,7 @@ from abc import ABC, abstractmethod
 from collections.abc import Mapping
 from dataclasses import asdict, dataclass, field
 from datetime import UTC, datetime, timedelta
+from types import MappingProxyType
 from typing import Any, ClassVar, Self
 
 from homeassistant.core import HomeAssistant
@@ -37,6 +38,9 @@ class WatchItem:
     year: int | None = None
     catalog_id: str | None = None  # see Provider.wikidata_properties
     imdb_id: str | None = None
+    # Seconds since the epoch, only in Continue Watching. Watch Hub fills it in when
+    # the service doesn't tell, see watched.py.
+    last_watched: float | None = None
     # Filled in by Watch Hub, not by the service
     imdb_rating: float | None = None
     imdb_votes: int | None = None
@@ -93,6 +97,8 @@ class Provider(ABC):
     # Whether the page it opens starts to play with a press on select. Leave it off
     # for apps that may ask who is watching, or the press picks a profile.
     tv_select: ClassVar[bool] = False
+    # What time_fields() found in Continue Watching with the last update
+    time_fields: Mapping[str, Any] = MappingProxyType({})
 
     @classmethod
     @abstractmethod

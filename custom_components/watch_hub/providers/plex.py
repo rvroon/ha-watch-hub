@@ -14,6 +14,7 @@ from homeassistant.core import HomeAssistant
 
 from ..const import CONF_SERVER_ID
 from .base import Provider, ProviderError, WatchData, WatchItem, release_year
+from .web import timestamp
 
 APP_URL = "https://app.plex.tv/desktop/#!"
 
@@ -80,6 +81,7 @@ def continue_watching_item(media: Any, server_id: str) -> WatchItem | None:
         ),
         progress=progress,
         minutes_left=minutes_left,
+        last_watched=timestamp(_attribute(media, "lastViewedAt")),
     )
 
 

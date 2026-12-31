@@ -50,6 +50,7 @@ from .web import (
     parse_json,
     plain_session,
     send,
+    time_fields,
 )
 
 _LOGGER = logging.getLogger(__name__)
@@ -520,7 +521,18 @@ class MaxProvider(WebProvider):
         """Return the titles of a rail. HBO Max leaves out one without titles."""
         rail = page.rails().get(name)
         parsed: dict[str, WatchItem] = {}
-        for document, item in await self._rail_items(page, rail, name):
+        items = await self._rail_items(page, rail, name)
+        if name == CONTINUE_WATCHING_RAIL:
+            self.time_fields = time_fields(
+                [
+                    {
+                        "item": _attrs(item),
+                        "video": _attrs(document.related(item, "video")),
+                    }
+                    for document, item in items
+                ]
+            )
+        for document, item in items:
             if watch_item := parse(document, item):
                 parsed.setdefault(watch_item.id, watch_item)
         self._seen[name] = Counter(item.type for item in parsed.values())

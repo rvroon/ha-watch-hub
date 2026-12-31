@@ -38,6 +38,7 @@ from .web import (
     parse_json,
     plain_session,
     send,
+    time_fields,
 )
 
 BASE_URL = "https://tv.apple.com"
@@ -266,11 +267,10 @@ class AppleTvProvider(WebProvider):
         config = await self._sign_in()
         up_next = await self._shelf(config, UP_NEXT)
         self._contexts = Counter(str(dig(item, "context")) for item in up_next)
+        watching = [item for item in up_next if dig(item, "context") != ON_WATCHLIST]
+        self.time_fields = time_fields(watching)
         return WatchData(
-            continue_watching=self._parse(
-                [item for item in up_next if dig(item, "context") != ON_WATCHLIST],
-                with_progress=True,
-            ),
+            continue_watching=self._parse(watching, with_progress=True),
             watchlist=self._parse(
                 await self._shelf(config, WATCHLIST), with_progress=False
             ),

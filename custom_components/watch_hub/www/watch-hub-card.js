@@ -460,6 +460,8 @@ class WatchHubCard extends HTMLElement {
     for (let i = 0; i < Math.max(0, ...lists.map((list) => list.length)); i += 1) {
       items.push(...lists.filter((list) => i < list.length).map((list) => list[i]));
     }
+    // Titles of which that isn't known come last, and keep taking turns
+    if (key === "continue_watching") items.sort((a, b) => (b.last_watched ?? 0) - (a.last_watched ?? 0));
     const sortable = key !== "continue_watching" && items.some((item) => item.imdb_rating != null);
     if (sortable && this._byRating) {
       items.sort((a, b) => (b.imdb_rating ?? -1) - (a.imdb_rating ?? -1));

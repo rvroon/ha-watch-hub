@@ -25,6 +25,7 @@ from .providers.base import (
 )
 from .seen import DATA_SEEN
 from .tmdb import SERVICE, InvalidKeyError
+from .watched import DATA_WATCHED
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -48,6 +49,7 @@ class WatchHubCoordinator(DataUpdateCoordinator[WatchData]):
             always_update=False,
         )
         self.seen = hass.data[DATA_SEEN]
+        self.watched = hass.data[DATA_WATCHED]
         # The lists of the service, without ratings
         self._lists = WatchData()
         # How many series were left out, as nothing of them was watched yet
@@ -71,7 +73,12 @@ class WatchHubCoordinator(DataUpdateCoordinator[WatchData]):
 
         watching = [i for i in lists.continue_watching if not not_started(i)]
         self.not_started = len(lists.continue_watching) - len(watching)
-        self._lists = replace(lists, continue_watching=watching)
+        self._lists = replace(
+            lists,
+            continue_watching=self.watched.async_update(
+                self.config_entry.entry_id, watching
+            ),
+        )
 
         # Looking up new titles takes a while, so the lists don't wait for it
         self.async_start_rating()

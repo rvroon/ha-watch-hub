@@ -40,6 +40,7 @@ from .web import (
     plain_session,
     read_cookies,
     send,
+    time_fields,
 )
 
 _LOGGER = logging.getLogger(__name__)
@@ -316,11 +317,9 @@ class VideolandProvider(TokenProvider):
             name: [f"{feed}: {len(items)}" for feed, items in _blocks(page)]
             for name, page in (("watchlist", watchlist_page), ("home", home_page))
         }
-        continue_watching = self._parse(
-            await self._without_not_started(
-                feed_items(home_page, CONTINUE_WATCHING_FEED)
-            )
-        )
+        watching = feed_items(home_page, CONTINUE_WATCHING_FEED)
+        self.time_fields = time_fields(watching)
+        continue_watching = self._parse(await self._without_not_started(watching))
         for item in continue_watching:
             if item.type == "movie":
                 self._types[item.id] = "movie"
