@@ -316,8 +316,9 @@ Services add series you haven't started to Continue watching. Watch Hub leaves o
 at 0% of the first episode of the first season. Prime Video doesn't tell the episode, so
 there they stay.
 
-Continue watching starts with what you watched last, whatever the service. Plex tells
-when that was. For the other services Watch Hub remembers when the progress or the
+Continue watching starts with what you watched last, whatever the service. Apple TV,
+HBO Max, Plex and SkyShowtime tell when that was. For the other services, and for the
+next episode of a series on HBO Max, Watch Hub remembers when the progress or the
 episode of a title changed, or when it was added, so it can be up to half an hour off.
 What you watched before Watch Hub started to remember comes last, until you watch it
 again.

@@ -146,18 +146,21 @@ def test_time_fields_have_no_values():
         "by_id.*.added": {
             "titles": 2,
             "of": 3,
+            "different": 1,
             "last_30_days": 0,
             "newest_first": True,
         },
         "history.at": {
             "titles": 2,
             "of": 3,
+            "different": 2,
             "last_30_days": 2,
             "newest_first": True,
         },
         "tags[].since": {
             "titles": 2,
             "of": 3,
+            "different": 1,
             "last_30_days": 2,
             "newest_first": True,
         },

@@ -51,6 +51,7 @@ from .web import (
     plain_session,
     send,
     time_fields,
+    timestamp,
 )
 
 _LOGGER = logging.getLogger(__name__)
@@ -199,6 +200,8 @@ def parse_continue_watching_item(document: _Document, item: Any) -> WatchItem | 
         episode=episode,
         progress=progress,
         minutes_left=minutes_left,
+        # Not there for an episode that is next
+        last_watched=timestamp(dig(attrs, "viewingHistory", "lastReportedTimestamp")),
     )
 
 

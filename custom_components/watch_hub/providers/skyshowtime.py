@@ -52,6 +52,7 @@ from .web import (
     read_cookies,
     send,
     time_fields,
+    timestamp,
 )
 
 BASE_URL = "https://www.skyshowtime.com"
@@ -162,6 +163,7 @@ def parse_item(item: Any, *, with_progress: bool) -> WatchItem | None:
         episode=episode,
         progress=progress,
         minutes_left=minutes_left,
+        last_watched=timestamp(item.get("timestamp")) if with_progress else None,
     )
 
 

@@ -425,3 +425,13 @@ async def test_reauth_with_another_account(hass, apple, apple_entry):
     apple.lists = {**lists, atv.WATCHLIST: [title("m1"), title("x2")]}
     result = await configure(flow["flow_id"], {"token": NEW_TOKEN})
     assert result["reason"] == "reauth_successful"
+
+
+def test_last_watched():
+    def last(event, **kwargs):
+        item = title("m", playable={"playEvent": event}, timestamp=1_781_000_000_000)
+        return atv.parse_item(item, **{"with_progress": True} | kwargs).last_watched
+
+    assert last({"occurredAt": 1_780_000_000_000}) == 1_780_000_000
+    assert last(None) == 1_781_000_000
+    assert last(None, with_progress=False) is None

@@ -131,6 +131,7 @@ def time_fields(entries: list[Any]) -> dict[str, Any]:
         path: {
             "titles": len(times),
             "of": len(entries),
+            "different": len(set(times)),
             "last_30_days": sum(1 for seconds in times if seconds > recently),
             "newest_first": times == sorted(times, reverse=True),
         }

@@ -39,6 +39,7 @@ from .web import (
     plain_session,
     send,
     time_fields,
+    timestamp,
 )
 
 BASE_URL = "https://tv.apple.com"
@@ -176,7 +177,7 @@ def parse_item(item: Any, *, with_progress: bool) -> WatchItem | None:
     elif kind == "Movie":
         title = title or dig(metadata, "movieTitle")
 
-    episode = progress = minutes_left = None
+    episode = progress = minutes_left = last_watched = None
     if with_progress:
         if kind != "Movie":
             season, episode_number = (
@@ -192,6 +193,11 @@ def parse_item(item: Any, *, with_progress: bool) -> WatchItem | None:
             position = min(number(dig(event, "playCursorInSeconds")), total)
             progress = round(100 * position / total)
             minutes_left = round((total - position) / 60)
+        # The time of the title itself is what Apple sorts by. It is the only one of
+        # an episode that is next.
+        last_watched = timestamp(dig(event, "occurredAt")) or timestamp(
+            item.get("timestamp")
+        )
 
     url = str(item.get("url") or "").partition("?")[0]
     if not url.startswith(f"{BASE_URL}/"):
@@ -212,6 +218,7 @@ def parse_item(item: Any, *, with_progress: bool) -> WatchItem | None:
         episode=episode,
         progress=progress,
         minutes_left=minutes_left,
+        last_watched=last_watched,
     )
 
 

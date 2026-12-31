@@ -396,3 +396,10 @@ async def test_empty_lists(fake, sky_entry):
 async def test_language(hass, country, language):
     provider = sky.SkyShowtimeProvider.create(hass, {**_data(), "country": country})
     assert provider._ott()["X-SkyOTT-Language"] == language
+
+
+def test_last_watched():
+    item = EPISODE | {"timestamp": 1_780_000_000_000}
+    assert sky.parse_item(item, with_progress=True).last_watched == 1_780_000_000
+    assert sky.parse_item(item, with_progress=False).last_watched is None
+    assert sky.parse_item(EPISODE, with_progress=True).last_watched is None
