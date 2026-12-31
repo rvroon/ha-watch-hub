@@ -8,7 +8,7 @@ import pytest
 from custom_components.watch_hub.diagnostics import async_get_config_entry_diagnostics
 from custom_components.watch_hub.providers.base import WatchItem
 from custom_components.watch_hub.providers.web import time_fields, timestamp
-from custom_components.watch_hub.watched import FORGET_AFTER, WatchTimes
+from custom_components.watch_hub.watched import FORGET_AFTER, WEEK, WatchTimes
 
 from .conftest import episode, movie
 
@@ -33,9 +33,9 @@ def times(watched, *items, entry_id="e"):
 async def test_what_changes_was_watched(hass, freezer):
     watched = WatchTimes(hass)
     # What is there the first time can be from any day
-    assert times(watched, item("a"), item("b")) == [None, None]
+    assert times(watched, item("a"), item("b")) == [NOW - WEEK, NOW - 2 * WEEK]
     freezer.tick(60)
-    assert times(watched, item("a", 20), item("b")) == [NOW + 60, None]
+    assert times(watched, item("a", 20), item("b")) == [NOW + 60, NOW - 2 * WEEK]
     freezer.tick(60)
     assert times(watched, item("a", 20), item("b", episode="S1:E2")) == [
         NOW + 60,
@@ -53,25 +53,39 @@ async def test_time_of_the_service_goes_first(hass, freezer):
     assert times(watched, item("a", 50, last_watched=7.0)) == [7]
 
 
-async def test_neighbour_when_nothing_is_known(hass, freezer):
+async def test_first_estimate(hass, freezer):
     watched = WatchTimes(hass)
-    titles = [item("a"), item("b"), item("c", last_watched=500), item("d")]
-    assert times(watched, *titles) == [502, 501, 500, 499]
+    day = 86_400
+    titles = [
+        item("a"),
+        item("b", last_watched=NOW - 2 * day),
+        item("c"),
+        item("d"),
+        item("e", last_watched=NOW - 5 * day),
+        item("f"),
+        item("g"),
+    ]
+    # In between what is known, and after that a week apart
+    expected = [NOW - n * day for n in (1, 2, 3, 4, 5, 12, 19)]
+    assert times(watched, *titles) == expected
+
+    # Only watching a title changes its time
     freezer.tick(60)
-    # The estimates stay when the neighbour is watched again
-    titles[2] = item("c", last_watched=900)
-    assert times(watched, *titles) == [502, 501, 900, 499]
-    # And make way for what is known
-    titles[3] = item("d", 50)
-    assert times(watched, *titles) == [502, 501, 900, NOW + 60]
+    titles[1] = item("b", last_watched=NOW + 30)
+    titles[5] = item("f", 50)
+    assert times(watched, *titles) == [
+        NOW - day,
+        NOW + 30,
+        *expected[2:5],
+        NOW + 60,
+        expected[6],
+    ]
 
 
-async def test_no_estimate_from_a_change(hass, freezer):
+async def test_estimate_when_the_order_is_not_by_time(hass, freezer):
     watched = WatchTimes(hass)
-    times(watched, item("a"), item("b"))
-    freezer.tick(60)
-    # That "a" was watched now says nothing about "b"
-    assert times(watched, item("a", 20), item("b")) == [NOW + 60, None]
+    titles = [item("a", last_watched=NOW - 500), item("b"), item("c", last_watched=NOW)]
+    assert times(watched, *titles) == [NOW - 500, NOW - 500 - WEEK, NOW]
 
 
 async def test_return_after_a_hiccup_is_not_watching(hass, freezer):
@@ -81,18 +95,21 @@ async def test_return_after_a_hiccup_is_not_watching(hass, freezer):
     times(watched, item("b"))
     assert times(watched) == []
     freezer.tick(60)
-    assert times(watched, item("a"), item("b")) == [None, None]
+    assert times(watched, item("a"), item("b")) == [NOW - WEEK, NOW - 2 * WEEK]
     # But not forever
     times(watched, item("b"))
     freezer.tick(FORGET_AFTER)
     times(watched, item("b"))
-    assert times(watched, item("a"), item("b")) == [NOW + 120 + FORGET_AFTER, None]
+    assert times(watched, item("a"), item("b")) == [
+        NOW + 120 + FORGET_AFTER,
+        NOW - 2 * WEEK,
+    ]
 
 
 async def test_empty_first_list_says_nothing(hass, freezer):
     watched = WatchTimes(hass)
     assert times(watched) == []
-    assert times(watched, item("a")) == [None]
+    assert times(watched, item("a")) == [NOW - WEEK]
 
 
 async def test_remembered_after_a_restart(hass, freezer, hass_storage):
@@ -106,7 +123,7 @@ async def test_remembered_after_a_restart(hass, freezer, hass_storage):
     freezer.tick(60)
     assert times(again, item("a", 20)) == [NOW + 60]
     again.forget_entry("e")
-    assert times(again, item("a", 20)) == [None]
+    assert times(again, item("a", 20)) == [NOW + 120 - WEEK]
 
 
 async def test_plex_tells(hass, entry, server, freezer):
@@ -117,7 +134,7 @@ async def test_plex_tells(hass, entry, server, freezer):
     freezer.tick(timedelta(minutes=1))
     await entry.runtime_data.async_refresh()
     watching = entry.runtime_data.as_dict()["continue_watching"]
-    assert [i["last_watched"] for i in watching] == [NOW - 499, NOW - 500]
+    assert [i["last_watched"] for i in watching] == [NOW - WEEK, NOW - 500]
     details = await async_get_config_entry_diagnostics(hass, entry)
     assert details["last_watched"] == {"known": 2, "fields_with_a_time": {}}
 

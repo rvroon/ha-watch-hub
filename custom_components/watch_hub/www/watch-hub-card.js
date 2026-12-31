@@ -28,6 +28,7 @@ const ICONS = {
 const iconsInstalled = () => Boolean(window.customIcons?.phu || window.customIconsets?.phu);
 
 const SIGNED_FOR_SECONDS = 24 * 60 * 60;
+const RETRY_SECONDS = 5;
 
 const STYLE = `
   :host { display: block; container-type: inline-size; }
@@ -224,6 +225,9 @@ class WatchHubCard extends HTMLElement {
   }
 
   disconnectedCallback() {
+    clearTimeout(this._retry);
+    this._attempt = null;
+    this._listen(null);
     this._subscription?.then((unsubscribe) => unsubscribe?.());
     this._subscription = null;
   }
@@ -254,21 +258,47 @@ class WatchHubCard extends HTMLElement {
     return icon ? el("ha-icon", { icon, ariaHidden: "true" }) : null;
   }
 
+  /* Home Assistant accepts connections before Watch Hub has started, so the
+     subscription can fail after a restart. It is tried again until it works. */
   _subscribe() {
     if (this._subscription || !this._hass || !this.isConnected) return;
-    this._subscription = this._hass.connection
+    const { connection } = this._hass;
+    this._listen(connection);
+    // Tells whether an answer still belongs to the last subscription
+    const attempt = (this._attempt = {});
+    this._subscription = connection
       .subscribeMessage(
         ({ services }) => {
+          if (this._attempt !== attempt) return;
           this._services = services;
           this._error = false;
           this._render();
         },
         { type: "watch_hub/subscribe" },
+        // Done here, as Home Assistant's own way gives up after one failure
+        { resubscribe: false },
       )
       .catch(() => {
+        if (this._attempt !== attempt) return;
         this._error = true;
         this._render();
+        this._retry = setTimeout(() => this._resubscribe(), RETRY_SECONDS * 1000);
       });
+  }
+
+  _resubscribe() {
+    clearTimeout(this._retry);
+    this._subscription = null;
+    this._subscribe();
+  }
+
+  /* "ready" comes after each reconnect, when the old subscription is gone. */
+  _listen(connection) {
+    if (this._connection === connection) return;
+    this._onReady ??= () => this._resubscribe();
+    this._connection?.removeEventListener?.("ready", this._onReady);
+    this._connection = connection;
+    connection?.addEventListener?.("ready", this._onReady);
   }
 
   /* Home Assistant's own images need a signed address; others are public. */

@@ -1,8 +1,8 @@
 """Know when each title in Continue Watching was last watched.
 
-Some services tell. For the others Watch Hub remembers when the progress or the
-episode of a title changed, or when it was added to the list. What was on the list
-before that is not known.
+Some services tell. For the others Watch Hub starts with an estimate, and then
+remembers when the progress or the episode of a title changed, or when it was added to
+the list.
 """
 
 from __future__ import annotations
@@ -22,6 +22,7 @@ from .providers.base import WatchItem
 # that it was watched.
 FORGET_AFTER = 30 * 24 * 60 * 60
 SAVE_DELAY = 1
+WEEK = 7 * 24 * 60 * 60
 
 
 class WatchTimes:
@@ -33,7 +34,7 @@ class WatchTimes:
         # By config entry and by id of the title. Each holds:
         # - episode and progress: how far it was the last time
         # - changed: when that changed, None when it didn't since the first time
-        # - estimate: when it was watched, going by its place on the list
+        # - estimated: about when it was watched, by its place on the first list
         # - missing: since when it is not on the list, if so
         self._entries: dict[str, dict[str, dict[str, Any]]] = {}
 
@@ -86,7 +87,7 @@ class WatchTimes:
             elif now - titles[item_id]["missing"] >= FORGET_AFTER:
                 del titles[item_id]
                 changed = True
-        if self._estimate(titles, items):
+        if self._estimate(titles, items, now):
             changed = True
         if changed:
             self._save()
@@ -97,37 +98,41 @@ class WatchTimes:
             else replace(
                 item,
                 last_watched=titles[item.id]["changed"]
-                or titles[item.id].get("estimate"),
+                or titles[item.id].get("estimated"),
             )
             for item in items
         ]
 
     @staticmethod
-    def _estimate(titles: dict[str, dict[str, Any]], items: list[WatchItem]) -> bool:
-        """Give titles of which nothing is known the time of their neighbour.
+    def _estimate(
+        titles: dict[str, dict[str, Any]], items: list[WatchItem], now: float
+    ) -> bool:
+        """Make a first estimate for titles of which nothing is known.
 
-        Services put what was watched last first. This happens once for a title, as
-        it would otherwise move along when its neighbour is watched again.
+        Services put what was watched last first. So it was between the titles above
+        and below it that are known, or else about a week before the one above. This
+        happens once for a title: only watching it changes its time.
         """
+        times = [
+            item.last_watched
+            or titles[item.id]["changed"]
+            or titles[item.id].get("estimated")
+            for item in items
+        ]
         estimated = False
+        above = now
         for index, item in enumerate(items):
-            title = titles[item.id]
-            if item.last_watched or title["changed"] or "estimate" in title:
-                continue
-            # First the title below, as this one was watched after that
-            for step, others in ((1, items[index + 1 :]), (-1, items[:index][::-1])):
-                known = next(
-                    (
-                        (distance, other.last_watched)
-                        for distance, other in enumerate(others, 1)
-                        if other.last_watched
-                    ),
-                    None,
-                )
-                if known:
-                    title["estimate"] = known[1] + step * known[0]
-                    estimated = True
-                    break
+            if (known := times[index]) is None:
+                # How many are in a row, up to the next one that is known
+                rest = times[index:]
+                below = next((time for time in rest if time is not None), None)
+                if below is None or below >= above:
+                    known = above - WEEK
+                else:
+                    known = above - (above - below) / (rest.index(below) + 1)
+                titles[item.id]["estimated"] = times[index] = known
+                estimated = True
+            above = min(above, known)
         return estimated
 
     @callback

@@ -66,6 +66,9 @@ async def async_setup_entry(hass: HomeAssistant, entry: WatchHubConfigEntry) -> 
             service.runtime_data.async_start_rating()
         return True
 
+    # Before the lists, which take a while. A page that is opened while Home Assistant
+    # starts would otherwise have no card until it is reloaded.
+    add_extra_js_url(hass, hass.data[DATA_CARD_URL])
     coordinator = WatchHubCoordinator(hass, entry)
     await coordinator.async_config_entry_first_refresh()
     entry.runtime_data = coordinator
@@ -77,7 +80,6 @@ async def async_setup_entry(hass: HomeAssistant, entry: WatchHubConfigEntry) -> 
     entry.async_on_unload(entry.async_on_state_change(coordinator.async_notify_cards))
     entry.async_on_unload(coordinator.async_notify_cards)
 
-    add_extra_js_url(hass, hass.data[DATA_CARD_URL])
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
     return True
 
