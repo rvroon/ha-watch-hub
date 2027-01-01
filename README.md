@@ -278,6 +278,28 @@ data:
   entity_id: media_player.living_room
 ```
 
+## Apple TV app
+
+`tvos/` has an app that shows the same lists on the Apple TV itself. It needs tvOS 18 or
+newer. Select a title to play it through [Home Assistant](#play-on-an-apple-tv), with the
+same limits. Hold select to mark it as seen.
+
+It isn't in the App Store, so it has to be signed with your own Apple account. With a free
+account it then opens for 7 days. There are two ways to install and renew it:
+
+- **[atvloadly](https://github.com/bitxeno/atvloadly)** renews it by itself. It runs in
+  Docker, or in Home Assistant with an
+  [app by someone else](https://github.com/MrAlexJRoberts/ha-atvloadly). Choose **Source**
+  and then **GitHub**, and enter the address of this repository. Each release after 0.2.0
+  has the app. It stores the sign-in of your Apple account, so use a separate one.
+- **A Mac with Xcode**: pair the Apple TV in Xcode, run `tvos/install.sh`, and do so again
+  within 7 days. The Mac has to be on the same network as the Apple TV.
+
+The app asks for the address of Home Assistant and a long-lived access token, which you
+create in Home Assistant under your name, in **Security**. The token can do everything
+that user can, so create it with a user that isn't an administrator. The app keeps it in
+the keychain of the Apple TV.
+
 ## Card
 
 ```yaml
@@ -374,4 +396,5 @@ pytest
 ruff check && ruff format --check
 mypy
 npm ci --ignore-scripts && npm test # the card, with Node.js 22
+tvos/build-ipa.sh # the Apple TV app, with Xcode
 ```

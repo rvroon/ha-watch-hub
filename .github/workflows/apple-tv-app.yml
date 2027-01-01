@@ -1,0 +1,42 @@
+name: Apple TV app
+
+on:
+  pull_request:
+    paths:
+      - tvos/**
+      - .github/workflows/apple-tv-app.yml
+  release:
+    types: [published]
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: tvos/build-ipa.sh "$VERSION"
+        env:
+          VERSION: ${{ github.event.release.tag_name || '0.0.0' }}
+      - uses: actions/upload-artifact@v4
+        with:
+          name: WatchHub-tvOS
+          path: tvos/build/WatchHub-tvOS.ipa
+          if-no-files-found: error
+          retention-days: 7
+  # Apart from the build, as only this may change a release
+  attach:
+    if: github.event_name == 'release'
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: WatchHub-tvOS
+      - run: gh release upload "$TAG" WatchHub-tvOS.ipa --clobber --repo "$GITHUB_REPOSITORY"
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.event.release.tag_name }}
