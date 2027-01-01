@@ -290,7 +290,7 @@ account it then opens for 7 days. There are two ways to install and renew it:
 - **[atvloadly](https://github.com/bitxeno/atvloadly)** renews it by itself. It runs in
   Docker, or in Home Assistant with an
   [app by someone else](https://github.com/MrAlexJRoberts/ha-atvloadly). Choose **Source**
-  and then **GitHub**, and enter the address of this repository. Each release after 0.2.0
+  and then **GitHub**, and enter the address of this repository. Each release from 0.3.0 on
   has the app. It stores the sign-in of your Apple account, so use a separate one.
 - **A Mac with Xcode**: pair the Apple TV in Xcode, run `tvos/install.sh`, and do so again
   within 7 days. The Mac has to be on the same network as the Apple TV.
